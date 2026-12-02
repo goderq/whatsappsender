@@ -22,7 +22,7 @@ public record Sheet(string Name, string[] Headers, string[][] Rows)
             .OrderByDescending(pair => pair.score).First().index;
     }
 
-    public (List<Contact> Contacts, int Invalid, int Duplicates) Import(int phone, int name, int consent, string region, string group)
+    public (List<Contact> Contacts, int Invalid, int Duplicates) Import(int phone, int name, string region, string group)
     {
         var contacts = new Dictionary<string, Contact>();
         var invalid = 0;
@@ -34,12 +34,8 @@ public record Sheet(string Name, string[] Headers, string[][] Rows)
             if (number == null) { invalid++; continue; }
             var fields = Headers.Select((header, i) => (header, value: Cell(row, i)))
                 .ToDictionary(pair => pair.header, pair => pair.value, StringComparer.OrdinalIgnoreCase);
-            var contact = new Contact(number, Cell(row, name), fields, Content.HasConsent(Cell(row, consent)), group);
-            if (!contacts.TryAdd(number, contact))
-            {
-                duplicates++;
-                if (!contact.Consent) contacts[number] = contacts[number] with { Consent = false };
-            }
+            var contact = new Contact(number, Cell(row, name), fields, group);
+            if (!contacts.TryAdd(number, contact)) duplicates++;
         }
         return (contacts.Values.ToList(), invalid, duplicates);
     }

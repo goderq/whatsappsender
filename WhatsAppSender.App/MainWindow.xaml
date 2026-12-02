@@ -199,7 +199,6 @@
       <DataGridTextColumn Header="Телефон" Binding="{Binding Phone}" Width="160"/>
       <DataGridTextColumn Header="Имя" Binding="{Binding Name}" Width="*"/>
       <DataGridTextColumn Header="Группа" Binding="{Binding Group}" Width="*"/>
-      <DataGridCheckBoxColumn Header="Согласие" Binding="{Binding Consent}" Width="92"/>
       <DataGridCheckBoxColumn Header="Исключён" Binding="{Binding Excluded}" Width="96"/>
      </DataGrid.Columns>
     </DataGrid>
@@ -250,7 +249,6 @@
      <Button Content="Из буфера" Command="{Binding ImportClipboard}"/>
      <TextBox Width="150" Text="{Binding ContactSearch, UpdateSourceTrigger=PropertyChanged}" ToolTip="Поиск по имени или номеру"/>
      <TextBox Width="130" Text="{Binding GroupFilter, UpdateSourceTrigger=PropertyChanged}" ToolTip="Получатели из групп с этим названием"/>
-     <Button Content="Согласие" Command="{Binding ChangeConsent}"/>
      <Button Content="Исключение" Command="{Binding ChangeExclusion}"/>
     </WrapPanel>
     <WrapPanel DockPanel.Dock="Top" Margin="0,5,0,5">
@@ -274,7 +272,6 @@
       <DataGridTextColumn Header="Телефон" Binding="{Binding Phone}" Width="150"/>
       <DataGridTextColumn Header="Имя" Binding="{Binding Name}" Width="*"/>
       <DataGridTextColumn Header="Группа" Binding="{Binding Group}" Width="*"/>
-      <DataGridCheckBoxColumn Header="Согласие" Binding="{Binding Consent}" Width="95"/>
       <DataGridCheckBoxColumn Header="Исключён" Binding="{Binding Excluded}" Width="95"/>
      </DataGrid.Columns>
     </DataGrid>

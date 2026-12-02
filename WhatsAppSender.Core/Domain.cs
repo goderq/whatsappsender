@@ -3,7 +3,7 @@ using PhoneNumbers;
 
 namespace WhatsAppSender.Core;
 
-public record Contact(string Phone, string Name, Dictionary<string,string> Fields, bool Consent, string Group = "", bool Excluded = false);
+public record Contact(string Phone, string Name, Dictionary<string,string> Fields, string Group = "", bool Excluded = false);
 public record Message(string Text, string[] Files,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     bool RenameContact = false);
@@ -52,9 +52,6 @@ public static partial class Content
             _ => throw new FormatException($"Отсутствует поле «{field}».")
         };
     });
-
-    public static bool HasConsent(string value) => value.Trim().ToLowerInvariant() is
-        "да" or "yes" or "true" or "1" or "согласен" or "согласна";
 
     [GeneratedRegex(@"^\+?[0-9\s().-]{7,32}$")]
     private static partial Regex PhonePattern();

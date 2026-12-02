@@ -26,7 +26,7 @@ public sealed class FunctionalTests : IDisposable
     public void NormalizesNumbers(string input, string? expected) => Assert.Equal(expected, Content.NormalizePhone(input));
 
     [Fact]
-    public void ImportsWorkbookAndConservativelyMergesConsent()
+    public void ImportsWorkbookAndDeduplicatesNumbers()
     {
         var path = FilePath("orders.xlsx");
         using (var workbook = new XLWorkbook())
@@ -46,9 +46,8 @@ public sealed class FunctionalTests : IDisposable
         Assert.Equal(2, sheets.Count);
         var data = sheets[0];
         Assert.Equal(1, data.DetectPhone("KZ"));
-        var result = data.Import(1, 0, 2, "KZ", "Покупатели");
+        var result = data.Import(1, 0, "KZ", "Покупатели");
         var contact = Assert.Single(result.Contacts);
-        Assert.False(contact.Consent);
         Assert.Equal(1, result.Duplicates);
         Assert.Equal(1, result.Invalid);
         Assert.Equal("Здравствуйте, Лев!\nВаш заказ K-12.", Content.Render("Здравствуйте, {Имя}!\nВаш заказ {заказ}.", contact));
@@ -62,7 +61,7 @@ public sealed class FunctionalTests : IDisposable
         Assert.Equal("Лев;\nМ.", Assert.Single(sheet.Rows)[1].Replace("\r\n", "\n"));
         var raw = ContactImport.Delimited("+77011234567\n+14155552671");
         Assert.Equal(2, raw.Rows.Length);
-        Assert.All(raw.Import(0, -1, -1, "KZ", "").Contacts, c => Assert.False(c.Consent));
+        Assert.Equal(2, raw.Import(0, -1, "KZ", "").Contacts.Count);
     }
 
     [Fact]
@@ -71,7 +70,7 @@ public sealed class FunctionalTests : IDisposable
         var path = FilePath("queue.sqlite");
         var store = new Store(path);
         store.Initialize();
-        var contact = new Contact("+77011234567", "Лев", new(), true);
+        var contact = new Contact("+77011234567", "Лев", new());
         var item = (contact, new Message("Текст", []), JobStatus.Pending, "");
         var campaign = store.CreateCampaign("Тест", DateTimeOffset.Now, 0, [item]);
         Assert.NotNull(store.Claim());
@@ -89,7 +88,7 @@ public sealed class FunctionalTests : IDisposable
     {
         var store = new Store(FilePath("queue.sqlite"));
         store.Initialize();
-        var contact = new Contact("+77011234567", "Лев", new(), true);
+        var contact = new Contact("+77011234567", "Лев", new());
         var campaign = store.CreateCampaign("Расписание", DateTimeOffset.Now.AddHours(1), 0,
             [(contact, new Message("=1+1", []), JobStatus.Pending, "")]);
         Assert.False(store.HasDue());
@@ -112,7 +111,7 @@ public sealed class FunctionalTests : IDisposable
     {
         var store = new Store(FilePath("queue.sqlite"));
         store.Initialize();
-        var contact = new Contact("+77011234567", "Лев", new(), true);
+        var contact = new Contact("+77011234567", "Лев", new());
         var campaign = store.CreateCampaign("Пауза", DateTimeOffset.Now, 0,
             [(contact, new Message("Текст", []), JobStatus.Pending, "")]);
         using var pause = new CancellationTokenSource();
@@ -168,10 +167,10 @@ public sealed class FunctionalTests : IDisposable
     [Fact]
     public void DetectsClientSpreadsheetHeadersAndRendersTheMessage()
     {
-        var sheet = ContactImport.Delimited("№;клиенты;номера;Согласие\n1;Клиент из Excel;77011234567;да");
+        var sheet = ContactImport.Delimited("№;клиенты;номера\n1;Клиент из Excel;77011234567");
         Assert.Equal(1, sheet.DetectName());
         Assert.Equal(2, sheet.DetectPhone("KZ"));
-        var contact = Assert.Single(sheet.Import(2, 1, 3, "KZ", "").Contacts);
+        var contact = Assert.Single(sheet.Import(2, 1, "KZ", "").Contacts);
         Assert.Equal("+77011234567", contact.Phone);
         Assert.Equal("Здравствуйте, Клиент из Excel!", Content.Render("Здравствуйте, {Имя}!", contact));
     }

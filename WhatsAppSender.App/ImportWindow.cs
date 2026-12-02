@@ -8,14 +8,13 @@ using WhatsAppSender.Excel;
 
 namespace WhatsAppSender.App;
 
-public sealed record ImportOptions(Sheet Sheet, int Phone, int Name, int Consent, string Group);
+public sealed record ImportOptions(Sheet Sheet, int Phone, int Name, string Group);
 
 public sealed class ImportWindow : Window
 {
     private readonly ComboBox _sheets = new() { MinWidth = 160, DisplayMemberPath = "Name" };
     private readonly ComboBox _phone = new() { MinWidth = 140 };
     private readonly ComboBox _name = new() { MinWidth = 115 };
-    private readonly ComboBox _consent = new() { MinWidth = 130 };
     private readonly TextBox _group = new() { MinWidth = 110 };
     private readonly DataGrid _preview = new() { IsReadOnly = true, EnableRowVirtualization = true, EnableColumnVirtualization = true, AutoGenerateColumns = false };
     private readonly string _region;
@@ -36,7 +35,6 @@ public sealed class ImportWindow : Window
         AddField(fields, "Лист", _sheets);
         AddField(fields, "Телефон", _phone);
         AddField(fields, "Имя", _name);
-        AddField(fields, "Согласие", _consent);
         AddField(fields, "Группа", _group);
         var bottom = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
         DockPanel.SetDock(bottom, Dock.Bottom);
@@ -44,12 +42,11 @@ public sealed class ImportWindow : Window
         var import = new Button { Content = "Импортировать", IsDefault = true, Padding = new Thickness(14, 6, 14, 6) };
         DockPanel.SetDock(import, Dock.Right);
         bottom.Children.Add(import);
-        bottom.Children.Add(new TextBlock { Text = "Без явного согласия контакт будет пропущен.", VerticalAlignment = VerticalAlignment.Center });
         dock.Children.Add(_preview);
         import.Click += (_, _) =>
         {
             if (_sheets.SelectedItem is not Sheet sheet || _phone.SelectedIndex < 0) return;
-            Options = new(sheet, _phone.SelectedIndex, _name.SelectedIndex - 1, _consent.SelectedIndex - 1, _group.Text.Trim());
+            Options = new(sheet, _phone.SelectedIndex, _name.SelectedIndex - 1, _group.Text.Trim());
             DialogResult = true;
         };
         _sheets.SelectionChanged += (_, _) => ShowSheet();
@@ -62,9 +59,8 @@ public sealed class ImportWindow : Window
         if (_sheets.SelectedItem is not Sheet sheet) return;
         _phone.ItemsSource = sheet.Headers;
         _phone.SelectedIndex = sheet.DetectPhone(_region);
-        _name.ItemsSource = _consent.ItemsSource = new[] { "Без столбца" }.Concat(sheet.Headers).ToArray();
+        _name.ItemsSource = new[] { "Без столбца" }.Concat(sheet.Headers).ToArray();
         _name.SelectedIndex = sheet.DetectName() + 1;
-        _consent.SelectedIndex = Find(sheet, "Согласие", "Consent", "Opt-in", "OptIn") + 1;
         var table = new DataTable();
         _preview.Columns.Clear();
         for (var index = 0; index < sheet.Headers.Length; index++)
@@ -75,9 +71,6 @@ public sealed class ImportWindow : Window
         foreach (var row in sheet.Rows.Take(50)) table.Rows.Add(row);
         _preview.ItemsSource = table.DefaultView;
     }
-
-    private static int Find(Sheet sheet, params string[] names) =>
-        Array.FindIndex(sheet.Headers, header => names.Contains(header, StringComparer.OrdinalIgnoreCase));
 
     private static void AddField(Panel panel, string label, Control control)
     {

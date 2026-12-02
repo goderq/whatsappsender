@@ -93,7 +93,7 @@ public sealed class SenderViewModel : Observable
         });
         PreviewMessage = Action(() =>
         {
-            Preview = Content.Render(Body, SelectedContact ?? VisibleContacts.FirstOrDefault() ?? new(TestNumber, "", new(), true));
+            Preview = Content.Render(Body, SelectedContact ?? VisibleContacts.FirstOrDefault() ?? new(TestNumber, "", new()));
             return Task.CompletedTask;
         });
         OpenWhatsApp = Action(async () => { await _browser.OpenAsync(); await UpdateConnectionAsync(); });
@@ -157,11 +157,6 @@ public sealed class SenderViewModel : Observable
         });
         SaveDraft = Action(async () => { await SaveDraftAsync(); Status = "Черновик сохранён."; });
         ChangeExclusion = Action(() => ChangeContactAsync(contact => contact with { Excluded = !contact.Excluded }));
-        ChangeConsent = Action(async () =>
-        {
-            if (SelectedContact is { Consent: false } && !Confirm("Подтверждаете, что этот получатель дал согласие?")) return;
-            await ChangeContactAsync(contact => contact with { Consent = !contact.Consent });
-        });
         SetGroup = Action(() => ChangeContactAsync(contact => contact with { Group = GroupName.Trim() }));
         AddOptout = Action(() => SetOptoutAsync(true));
         RemoveOptout = Action(() => SetOptoutAsync(false));
@@ -232,7 +227,6 @@ public sealed class SenderViewModel : Observable
     public ICommand DeleteTemplate { get; }
     public ICommand SaveDraft { get; }
     public ICommand ChangeExclusion { get; }
-    public ICommand ChangeConsent { get; }
     public ICommand SetGroup { get; }
     public ICommand AddOptout { get; }
     public ICommand RemoveOptout { get; }
@@ -365,7 +359,7 @@ public sealed class SenderViewModel : Observable
     {
         var dialog = new ImportWindow(sheets, Region) { Owner = Application.Current.MainWindow };
         if (dialog.ShowDialog() != true || dialog.Options is not { } options) return;
-        var result = await Task.Run(() => options.Sheet.Import(options.Phone, options.Name, options.Consent, Region, options.Group));
+        var result = await Task.Run(() => options.Sheet.Import(options.Phone, options.Name, Region, options.Group));
         var existing = _contacts.Select(c => c.Phone).ToHashSet();
         _duplicates = result.Duplicates + result.Contacts.Count(c => existing.Contains(c.Phone));
         await Task.Run(() => _store.SaveContacts(result.Contacts, importing: true));
@@ -423,7 +417,7 @@ public sealed class SenderViewModel : Observable
         if (test)
         {
             var phone = Content.NormalizePhone(TestNumber, Region) ?? throw new FormatException("Введите собственный номер.");
-            recipients = [new(phone, sample?.Name ?? "", new(), true)];
+            recipients = [new(phone, sample?.Name ?? "", new())];
         }
         else
         {
@@ -434,8 +428,8 @@ public sealed class SenderViewModel : Observable
         var denied = Optouts.ToHashSet();
         var entries = await Task.Run(() => recipients.Select(contact =>
         {
-            if (denied.Contains(contact.Phone) || !contact.Consent || contact.Excluded)
-                return (contact, source, JobStatus.Skipped, "Отказ, исключение или отсутствие согласия.");
+            if (denied.Contains(contact.Phone) || contact.Excluded)
+                return (contact, source, JobStatus.Skipped, "Отказ или исключение.");
             try
             {
                 if (rename && string.IsNullOrWhiteSpace(contact.Name))
@@ -455,7 +449,7 @@ public sealed class SenderViewModel : Observable
             var renameNotice = rename ? "\nИмена контактов WhatsApp будут обновлены перед отправкой." : "";
             var repeat = _confirmedLaunchVersion == launchVersion ? "\nЭта выборка уже запускалась из текущего черновика." : "";
             if (!Confirm((test ? $"Отправить тест на ваш номер {recipients[0].Phone}?"
-                : $"Создать кампанию для {count} получателей с согласием? Время: {due:dd.MM.yyyy HH:mm}.") + renameNotice + repeat)) return;
+                : $"Создать кампанию для {count} получателей? Время: {due:dd.MM.yyyy HH:mm}.") + renameNotice + repeat)) return;
             if (test || ScheduleDate == null) await EnsureConnectedAsync();
         }
         var title = test ? "Тестовая отправка" : (string.IsNullOrWhiteSpace(CampaignName) ? "Рассылка" : CampaignName.Trim());

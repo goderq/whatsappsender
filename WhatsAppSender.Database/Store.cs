@@ -59,8 +59,8 @@ public sealed class Store(string path)
                     value = contact with { Excluded = true };
             }
             Execute(db, "INSERT OR REPLACE INTO contacts VALUES($phone,$payload)", tx, ("$phone", value.Phone), ("$payload", Serialize(value)));
-            if (value.Excluded || !value.Consent)
-                SkipPending(db, tx, value.Phone, value.Excluded ? "Контакт исключён." : "Согласие отсутствует.");
+            if (value.Excluded)
+                SkipPending(db, tx, value.Phone, "Контакт исключён.");
         }
         tx.Commit();
     }
