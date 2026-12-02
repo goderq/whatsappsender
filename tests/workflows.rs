@@ -201,6 +201,18 @@ fn webdriver_checks_rename_attachments_and_platform_warning() -> Result<()> {
     let stop = AtomicBool::new(false);
     let result = browser.send(&job, &stop);
     assert_eq!(result.status, Status::Sent, "{result:?}");
+    let failure = browser.send(
+        &Job {
+            phone: "+77011234562".into(),
+            ..job.clone()
+        },
+        &stop,
+    );
+    assert_eq!(failure.status, Status::Failed);
+    assert!(
+        failure.halt && failure.reason.contains("Поле имени контакта"),
+        "{failure:?}"
+    );
     let warning = browser.send(
         &Job {
             phone: "+77011234569".into(),

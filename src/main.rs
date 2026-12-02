@@ -977,6 +977,7 @@ impl eframe::App for App {
             .show(context, |ui| {
                 ui.add_space(16.0);
                 ui.label(RichText::new("WhatsApp Sender Pro").size(18.0).strong());
+                ui.weak(concat!("Версия ", env!("CARGO_PKG_VERSION")));
                 ui.add_space(18.0);
                 for (i, label) in PAGES.iter().enumerate() {
                     ui.selectable_value(&mut self.page, i, *label);
@@ -1080,7 +1081,12 @@ fn job_rows(ui: &mut egui::Ui, id: &str, jobs: &[&Job]) {
         .show_rows(ui, 27.0, jobs.len(), |ui, range| {
             for row in range {
                 let job = jobs[row];
-                let text = job.message.text.replace('\n', " ");
+                let shown = if job.reason.is_empty() {
+                    &job.message.text
+                } else {
+                    &job.reason
+                };
+                let text = shown.replace('\n', " ");
                 let abbreviated: String = text.chars().take(90).collect();
                 ui.label(format!(
                     "{}  {}  {}  {}  {}",

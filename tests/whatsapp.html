@@ -1,36 +1,43 @@
 <!doctype html><meta charset="utf-8">
 <aside id="pane-side">Chats</aside>
 <main id="main">
-<header><button aria-label="Contact info" onclick="contact.hidden=false"><span id="name">Старое имя</span></button></header>
+<header><button onclick="document.getElementById('contact').hidden=false"><span data-testid="conversation-info-header-chat-title" id="name">Старое имя</span></button></header>
 <section id="messages"></section>
 <footer>
-<div contenteditable="true" role="textbox"></div>
-<button aria-label="Send" onclick="sendText()">Send</button>
+<div contenteditable="true" aria-label="Введите сообщение"></div>
+<button onclick="sendText()"><span data-icon="wds-ic-send-filled">→</span></button>
 <button aria-label="Attach" onclick="upload.hidden=false">Attach</button>
 </footer>
 </main>
-<section id="contact" hidden><button onclick="editor.hidden=false">Edit contact</button></section>
+<aside id="contact" data-testid="contact-info-drawer" hidden>
+<button data-testid="contact-info-menu" onclick="menu.hidden=false">⋮</button>
+<div id="menu" hidden><button role="menuitem" onclick="openEditor()">Изменить контакт</button></div>
 <section id="editor" hidden>
-<label>First name <input id="first" value="Старое имя"></label>
-<label>Last name <input id="last" value="Фамилия"></label>
-<button onclick="saveName()">Save</button>
+<input id="first" name="given-name" value="Старое имя"><input id="last" name="family-name" value="Фамилия">
+<button onclick="saveName()"><span data-icon="checkmark">✓</span></button>
 </section>
+</aside>
 <input type="file" id="upload" hidden onchange="preview.hidden=false">
 <div id="preview" hidden><button aria-label="Send" onclick="sendFile()">Send</button></div>
 <script>
-let index = 0;
+if (location.search) document.getElementById('pane-side').hidden = true;
+function openEditor() {
+    menu.hidden = true;
+    editor.hidden = false;
+    if (location.search.endsWith('2')) first.remove();
+}
 function saveName() {
     if (last.value !== '') return;
     document.getElementById('name').textContent = first.value;
     editor.hidden = true;
-    contact.hidden = true;
+    document.getElementById('contact').hidden = true;
 }
 function add(text) {
     const bubble = document.createElement('div');
-    bubble.dataset.id = 'true_test_' + ++index;
+    bubble.className = 'message-out';
     bubble.textContent = text;
     const check = document.createElement('span');
-    check.dataset.icon = 'msg-check';
+    check.dataset.icon = 'msg-dblcheck-ack';
     check.textContent = '✓';
     bubble.append(check);
     messages.append(bubble);

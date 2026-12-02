@@ -11,7 +11,7 @@ use std::{
 };
 
 const SITE: &str = "https://web.whatsapp.com/";
-const EDITOR: &str = "#main footer [contenteditable=true][role=textbox]";
+const EDITOR: &str = "#main footer [contenteditable=true]";
 const ELEMENT: &str = "element-6066-11e4-a52e-4f735466cecf";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -273,8 +273,9 @@ impl Browser {
         if stop.load(Ordering::Acquire) {
             bail!("Операция остановлена");
         }
-        if self.state() != State::Ready {
-            bail!("Связь с WhatsApp прервана или появилось предупреждение");
+        let state = self.state();
+        if state != State::Ready {
+            bail!("Состояние WhatsApp: {}", state.label());
         }
         let selector = if dialog {
             "[role=alertdialog]"
@@ -318,7 +319,7 @@ impl Browser {
                    const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range); }
             const ok = document.execCommand(text ? 'insertText' : 'delete', false, text);
             const value = (field.value ?? field.innerText).replaceAll('\r\n', '\n');
-            return ok && value === text.replaceAll('\r\n', '\n');
+            return (ok || (!text && !value)) && value === text.replaceAll('\r\n', '\n');
         ", json!([field, text]))?;
         if filled != true {
             bail!("Не удалось проверить введённый текст");
@@ -326,75 +327,109 @@ impl Browser {
         Ok(())
     }
 
+    fn control(&self, action: &str, names: &[&str]) -> Result<Option<Value>> {
+        let value = self.eval(include_str!("dom-contact.js"), json!([action, names]))?;
+        Ok(value.get(ELEMENT).is_some().then_some(value))
+    }
+
+    fn wait_control(&self, action: &str, names: &[&str], stop: &AtomicBool) -> Result<Value> {
+        let mut control = None;
+        self.wait(Duration::from_secs(8), stop, || {
+            control = self.control(action, names)?;
+            Ok(control.is_some())
+        })?;
+        control.ok_or_else(|| anyhow!("Элемент интерфейса не найден"))
+    }
+
     fn rename(&self, name: &str, stop: &AtomicBool) -> Result<()> {
-        let action = self
-            .names(
+        let contact = self
+            .wait_control("open", &[], stop)
+            .context("Открытие карточки контакта")?;
+        self.click(&contact).context("Открытие карточки контакта")?;
+        let edit = [
+            "Edit contact",
+            "Edit name",
+            "Add contact",
+            "Add to contacts",
+            "Create new contact",
+            "Редактировать контакт",
+            "Изменить контакт",
+            "Изменить имя",
+            "Добавить контакт",
+            "Добавить в контакты",
+            "Создать контакт",
+        ];
+        let mut option = None;
+        let mut menu_opened = false;
+        self.wait(Duration::from_secs(12), stop, || {
+            self.guard(stop, true)?;
+            option = self.control("edit", &edit)?;
+            if option.is_none()
+                && !menu_opened
+                && let Some(menu) = self.control("menu", &[])?
+            {
+                self.click(&menu)?;
+                menu_opened = true;
+            }
+            Ok(option.is_some())
+        })
+        .context("Команда добавления или изменения контакта")?;
+        self.click(&option.unwrap())
+            .context("Открытие формы контакта")?;
+
+        let first_names = ["First name", "Given name", "Имя"];
+        let first = self
+            .wait_control("first", &first_names, stop)
+            .context("Поле имени контакта")?;
+        self.type_text(&first, name)
+            .context("Ввод имени контакта")?;
+        if let Some(last) = self.control("last", &["Last name", "Family name", "Фамилия"])? {
+            self.type_text(&last, "").context("Очистка поля фамилии")?;
+        }
+        let save = self
+            .wait_control(
+                "save",
                 &[
-                    "Contact info",
-                    "Open contact info",
-                    "Данные контакта",
-                    "Информация о контакте",
+                    "Save",
+                    "Save contact",
+                    "Done",
+                    "Сохранить",
+                    "Сохранить контакт",
+                    "Готово",
                 ],
                 stop,
             )
-            .or_else(|_| {
-                self.find(
-                    "#main header [data-testid='conversation-info-header-chat-title']",
-                    &[],
-                    stop,
-                )
-            })
-            .or_else(|_| self.find("#main header span[title]", &[], stop))?;
-        self.click(&action)?;
-        self.click(&self.names(
-            &[
-                "Edit contact",
-                "Edit name",
-                "Add contact",
-                "Add to contacts",
-                "Редактировать контакт",
-                "Изменить имя",
-                "Добавить контакт",
-                "Добавить в контакты",
-            ],
-            stop,
-        )?)?;
-        let selector = "input,[role=textbox]";
-        let first_names = ["First name", "Given name", "Name", "Имя"];
-        self.type_text(&self.find(selector, &first_names, stop)?, name)?;
-        if let Some(last) = self.element(selector, &["Last name", "Family name", "Фамилия"])?
-        {
-            self.type_text(&last, "")?;
-        }
-        let save = self.names(
-            &[
-                "Save",
-                "Save contact",
-                "Done",
-                "Сохранить",
-                "Сохранить контакт",
-                "Готово",
-            ],
-            stop,
-        )?;
+            .context("Кнопка сохранения контакта")?;
         self.guard(stop, true)?;
-        self.click(&save)?;
-        self.wait(Duration::from_secs(10), stop, || {
+        self.click(&save)
+            .context("Нажатие кнопки сохранения контакта")?;
+        self.wait(Duration::from_secs(15), stop, || {
             self.guard(stop, true)?;
-            Ok(self.element(selector, &first_names)?.is_none()
-                && self
-                    .element("#main header span, #main header [title]", &[name])?
-                    .is_some())
+            Ok(self.control("first", &first_names)?.is_none()
+                && self.control("title", &[name])?.is_some())
         })
-        .context("Сохранение имени контакта не подтверждено")
+        .context("Новое имя не подтверждено в шапке чата")?;
+        if let Some(close) = self.control("close", &[])? {
+            self.click(&close).context("Закрытие карточки контакта")?;
+        }
+        Ok(())
     }
 
     fn bubbles(&self, confirmed: bool) -> Result<Vec<String>> {
-        Ok(serde_json::from_value(self.eval(r"
-            return [...document.querySelectorAll('#main [data-id^=true_]')]
-                .filter(n => n.getClientRects().length && (!arguments[0] || [...n.querySelectorAll('[data-icon=msg-check],[data-icon=msg-dblcheck]')].some(x => x.getClientRects().length)))
-                .map(n => n.dataset.id);
-        ", json!([confirmed]))?)?)
+        let value = self.eval(r"
+            const candidates = [...document.querySelectorAll('#main [data-id^=true_], #main .message-out')]
+              .filter(n => n.getClientRects().length);
+            return candidates.filter(n => !candidates.some(p => p !== n && p.contains(n)))
+              .filter(n => !arguments[0] || [...n.querySelectorAll('[data-icon=msg-check],[data-icon=msg-dblcheck],[data-icon=msg-dblcheck-ack]')]
+                .some(x => x.getClientRects().length));
+        ", json!([confirmed]))?;
+        Ok(value
+            .as_array()
+            .ok_or_else(|| anyhow!("Не удалось прочитать исходящие сообщения"))?
+            .iter()
+            .map(Self::id)
+            .map(str::to_owned)
+            .collect())
     }
 
     fn send_part(
@@ -432,37 +467,45 @@ impl Browser {
             if job.message.files.iter().any(|f| !Path::new(f).is_file()) {
                 bail!("Файл вложения недоступен");
             }
-            let previous_document = self.eval("return performance.timeOrigin", json!([]))?;
-            self.navigate(&format!("{}send?phone={number}", self.base))?;
+            let previous_document = self
+                .eval("return performance.timeOrigin", json!([]))
+                .context("Подготовка перехода к чату")?;
+            self.navigate(&format!("{}send?phone={number}", self.base))
+                .context("Переход к чату по номеру")?;
             self.wait(Duration::from_secs(8), stop, || {
                 Ok(self.eval("return performance.timeOrigin", json!([]))? != previous_document)
-            })?;
+            })
+            .context("Ожидание открытия нового чата")?;
             let mut invalid = false;
             self.wait(Duration::from_secs(25), stop, || {
                 match self.state() {
                     State::Loading => return Ok(false),
                     State::Ready => (),
-                    _ => bail!("WhatsApp недоступен или показал предупреждение"),
+                    state => bail!("Состояние WhatsApp: {}", state.label()),
                 }
                 invalid = self.eval("return [...document.querySelectorAll('[role=alert],[role=alertdialog],[role=dialog]')].some(e => e.getClientRects().length && /phone number shared via url is invalid|недействительный номер|номер телефона.*не зарегистрирован/i.test(e.innerText))", json!([]))? == true;
                 Ok(invalid || self.element(EDITOR, &[])?.is_some())
-            })?;
+            }).context("Ожидание поля сообщения в чате")?;
             if invalid {
                 return Ok(Status::Skipped);
             }
             if job.message.rename_contact {
-                self.rename(&job.name, stop)?;
+                self.rename(&job.name, stop)
+                    .context("Переименование контакта")?;
             }
             let send = ["Send", "Отправить"];
             if !job.message.text.trim().is_empty() {
                 self.guard(stop, false)?;
-                self.type_text(&self.find(EDITOR, &[], stop)?, &job.message.text)?;
-                let button = self.find(
-                    "#main footer button,#main footer [role=button]",
-                    &send,
-                    stop,
-                )?;
-                self.send_part(&button, stop, false, &mut clicked)?;
+                let editor = self
+                    .find(EDITOR, &[], stop)
+                    .context("Поиск поля сообщения")?;
+                self.type_text(&editor, &job.message.text)
+                    .context("Ввод сообщения")?;
+                let button = self
+                    .wait_control("send", &send, stop)
+                    .context("Кнопка отправки сообщения")?;
+                self.send_part(&button, stop, false, &mut clicked)
+                    .context("Подтверждение отправки сообщения")?;
             }
             for path in &job.message.files {
                 self.guard(stop, false)?;
@@ -521,9 +564,9 @@ impl Browser {
                     Status::Failed
                 },
                 reason: if clicked {
-                    format!("{error}. Проверьте чат перед повтором.")
+                    format!("{error:#}. Проверьте чат перед повтором.")
                 } else {
-                    error.to_string()
+                    format!("{error:#}")
                 },
                 halt: clicked || !stop.load(Ordering::Acquire),
             },

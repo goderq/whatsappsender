@@ -7,5 +7,5 @@ const notices = [...document.querySelectorAll('[role=alert], [role=alertdialog],
 if (/account.{0,60}(restricted|banned)|temporarily banned|too many messages|spam activity|can't use WhatsApp|аккаунт.{0,60}(ограничен|заблокирован)|слишком много сообщений/i.test(notices)) return 'restricted';
 if (/computer not connected|phone not connected|trying to reach phone|reconnecting|нет подключения|телефон не подключ/i.test(notices)) return 'offline';
 if (visible('[data-ref] canvas, canvas[aria-label*=QR], [data-testid=qrcode]')) return 'login';
-if (visible('#pane-side')) return 'ready';
+if (visible('#pane-side, #main header, #main footer [contenteditable=true], [data-testid=contact-info-drawer]')) return 'ready';
 return 'loading';
