@@ -1,0 +1,45 @@
+[package]
+name = "whatsapp-sender-pro"
+version = "2.0.0"
+edition = "2024"
+
+[[bin]]
+name = "WhatsAppSenderPro"
+path = "src/main.rs"
+required-features = ["gui"]
+
+[features]
+default = ["gui"]
+gui = ["dep:eframe", "dep:rfd", "dep:tray-icon", "dep:notify-rust", "dep:window-vibrancy"]
+
+[dependencies]
+anyhow = "1"
+calamine = "0.31"
+chrono = "0.4"
+csv = "1"
+eframe = { optional = true, version = "0.32", default-features = false, features = ["default_fonts", "glow", "x11"] }
+encoding_rs = "0.8"
+phonenumber = "0.3"
+regex = "1"
+rusqlite = { version = "0.37", features = ["bundled", "backup"] }
+rust_xlsxwriter = "0.90"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", default-features = false, features = ["json"] }
+fs2 = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.15", default-features = false, optional = true }
+tray-icon = { version = "0.21", default-features = false, optional = true }
+notify-rust = { version = "4", default-features = false, optional = true }
+window-vibrancy = { version = "0.6", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+strip = "debuginfo"

@@ -1,0 +1,17 @@
+PRAGMA journal_mode=WAL;
+PRAGMA foreign_keys=ON;
+PRAGMA secure_delete=ON;
+CREATE TABLE IF NOT EXISTS contacts(phone TEXT PRIMARY KEY, payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS optouts(phone TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS templates(name TEXT PRIMARY KEY, payload TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS campaigns(id INTEGER PRIMARY KEY, name TEXT NOT NULL, due INTEGER NOT NULL, enabled INTEGER NOT NULL, duplicates INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, campaign INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    phone TEXT NOT NULL, name TEXT NOT NULL, payload TEXT NOT NULL, status INTEGER NOT NULL,
+    updated INTEGER, reason TEXT NOT NULL DEFAULT '', UNIQUE(campaign,phone));
+CREATE INDEX IF NOT EXISTS job_queue ON jobs(campaign,status,id);
+CREATE INDEX IF NOT EXISTS job_phone ON jobs(phone,status);
+CREATE TABLE IF NOT EXISTS campaign_timing(campaign INTEGER PRIMARY KEY REFERENCES campaigns(id) ON DELETE CASCADE, started INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS campaign_started AFTER UPDATE OF status ON jobs
+    WHEN OLD.status=0 AND NEW.status=1
+    BEGIN INSERT OR IGNORE INTO campaign_timing(campaign,started) VALUES(NEW.campaign,NEW.updated); END;

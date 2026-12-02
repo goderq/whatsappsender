@@ -1,0 +1,556 @@
+use crate::data::{Job, Status};
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::{Value, json};
+use std::{
+    net::{Ipv4Addr, TcpListener},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::{Duration, Instant},
+};
+
+const SITE: &str = "https://web.whatsapp.com/";
+const EDITOR: &str = "#main footer [contenteditable=true][role=textbox]";
+const ELEMENT: &str = "element-6066-11e4-a52e-4f735466cecf";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Closed,
+    Loading,
+    Login,
+    Ready,
+    Offline,
+    Restricted,
+    Unsupported,
+}
+
+impl State {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Closed => "Браузер закрыт",
+            Self::Loading => "Загрузка WhatsApp Web",
+            Self::Login => "Ожидание QR-кода",
+            Self::Ready => "WhatsApp подключён",
+            Self::Offline => "Нет соединения",
+            Self::Restricted => "Предупреждение WhatsApp",
+            Self::Unsupported => "Интерфейс не поддерживается",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Outcome {
+    pub status: Status,
+    pub reason: String,
+    pub halt: bool,
+}
+
+pub struct Browser {
+    profile: PathBuf,
+    driver: PathBuf,
+    chromium: Option<PathBuf>,
+    base: String,
+    headless: bool,
+    service: Option<Child>,
+    endpoint: String,
+    session: String,
+    http: ureq::Agent,
+}
+
+impl Browser {
+    pub fn new(app: &Path, profile: PathBuf) -> Self {
+        let suffix = std::env::consts::EXE_SUFFIX;
+        let path = app.join("Browsers").join(format!("chromedriver{suffix}"));
+        let driver = if path.is_file() {
+            path
+        } else {
+            format!("chromedriver{suffix}").into()
+        };
+        let chromium = app
+            .join("Browsers")
+            .join("Chromium")
+            .join(format!("chrome{suffix}"));
+        Self::with_tools(
+            profile,
+            driver,
+            chromium.is_file().then_some(chromium),
+            SITE,
+            false,
+        )
+    }
+
+    pub fn with_tools(
+        profile: PathBuf,
+        driver: PathBuf,
+        chromium: Option<PathBuf>,
+        base: &str,
+        headless: bool,
+    ) -> Self {
+        assert!(base == SITE || base.starts_with("http://127.0.0.1:"));
+        let http = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .proxy(None)
+                .timeout_global(Some(Duration::from_secs(25)))
+                .http_status_as_error(false)
+                .build(),
+        );
+        Self {
+            profile,
+            driver,
+            chromium,
+            base: base.into(),
+            headless,
+            service: None,
+            endpoint: String::new(),
+            session: String::new(),
+            http,
+        }
+    }
+
+    fn request(&self, method: &str, route: &str, body: Option<Value>) -> Result<Value> {
+        let url = format!("{}{route}", self.endpoint);
+        let reply = match method {
+            "GET" => self.http.get(url).call()?,
+            "DELETE" => self.http.delete(url).call()?,
+            _ => self
+                .http
+                .post(url)
+                .send_json(body.unwrap_or_else(|| json!({})))?,
+        };
+        let status = reply.status();
+        let data: Value = reply.into_body().read_json()?;
+        if !status.is_success() {
+            bail!(
+                "Команда браузера завершилась ошибкой: {}",
+                data["value"]["error"].as_str().unwrap_or("WebDriver")
+            );
+        }
+        Ok(data["value"].clone())
+    }
+
+    fn command(&self, method: &str, route: &str, body: Option<Value>) -> Result<Value> {
+        self.request(method, &format!("/session/{}{route}", self.session), body)
+    }
+
+    fn eval(&self, script: &str, args: Value) -> Result<Value> {
+        self.command(
+            "POST",
+            "/execute/sync",
+            Some(json!({"script":script,"args":args})),
+        )
+    }
+
+    fn navigate(&self, url: &str) -> Result<()> {
+        self.command("POST", "/url", Some(json!({"url":url})))?;
+        Ok(())
+    }
+
+    pub fn open(&mut self) -> Result<()> {
+        self.close();
+        std::fs::create_dir_all(&self.profile)?;
+        let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = socket.local_addr()?.port();
+        drop(socket);
+        let mut command = Command::new(&self.driver);
+        command
+            .arg(format!("--port={port}"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000);
+        }
+        self.service = Some(
+            command
+                .spawn()
+                .context("Не удалось запустить ChromeDriver")?,
+        );
+        self.endpoint = format!("http://127.0.0.1:{port}");
+        let result = (|| {
+            self.wait(Duration::from_secs(5), &AtomicBool::new(false), || {
+                Ok(self
+                    .request("GET", "/status", None)
+                    .is_ok_and(|v| v["ready"] == true))
+            })?;
+            let mut args = vec![format!("--user-data-dir={}", self.profile.display())];
+            if self.headless {
+                args.push("--headless=new".into());
+            }
+            if self.headless && self.base != SITE {
+                args.push("--no-sandbox".into());
+            }
+            let mut options = json!({"args":args});
+            if let Some(binary) = &self.chromium {
+                options["binary"] = json!(binary);
+            }
+            let response = self.request("POST", "/session", Some(json!({"capabilities":{"alwaysMatch":{
+                "browserName":"chrome", "pageLoadStrategy":"eager", "timeouts":{"pageLoad":20000,"script":5000},
+                "goog:chromeOptions":options
+            }}})))?;
+            self.session = response["sessionId"]
+                .as_str()
+                .ok_or_else(|| anyhow!("ChromeDriver не вернул идентификатор окна"))?
+                .into();
+            self.navigate(&self.base)
+        })();
+        if result.is_err() {
+            self.close();
+        }
+        result
+    }
+
+    pub fn close(&mut self) {
+        if !self.session.is_empty() {
+            let _ = self.command("DELETE", "", None);
+            self.session.clear();
+        }
+        if let Some(mut process) = self.service.take() {
+            let _ = process.kill();
+            let _ = process.wait();
+        }
+    }
+
+    pub fn forget(&mut self) -> Result<()> {
+        self.close();
+        if self.profile.exists() {
+            std::fs::remove_dir_all(&self.profile)?;
+        }
+        Ok(())
+    }
+
+    pub fn state(&self) -> State {
+        if self.session.is_empty() {
+            return State::Closed;
+        }
+        let value = self.eval(include_str!("dom-state.js"), json!([self.base]));
+        match value.as_ref().ok().and_then(Value::as_str) {
+            Some("ready") => State::Ready,
+            Some("login") => State::Login,
+            Some("loading") => State::Loading,
+            Some("offline") => State::Offline,
+            Some("restricted") => State::Restricted,
+            Some("unsupported") => State::Unsupported,
+            _ => State::Closed,
+        }
+    }
+
+    fn element(&self, selector: &str, names: &[&str]) -> Result<Option<Value>> {
+        let value = self.eval(include_str!("dom-element.js"), json!([selector, names]))?;
+        Ok(value.get(ELEMENT).map(|_| value.clone()))
+    }
+
+    fn find(&self, selector: &str, names: &[&str], stop: &AtomicBool) -> Result<Value> {
+        let mut found = None;
+        self.wait(Duration::from_secs(5), stop, || {
+            found = self.element(selector, names)?;
+            Ok(found.is_some())
+        })?;
+        found.ok_or_else(|| anyhow!("Элемент интерфейса не найден"))
+    }
+
+    fn id(value: &Value) -> &str {
+        value[ELEMENT]
+            .as_str()
+            .expect("WebDriver element identifier")
+    }
+
+    fn click(&self, element: &Value) -> Result<()> {
+        self.command(
+            "POST",
+            &format!("/element/{}/click", Self::id(element)),
+            None,
+        )?;
+        Ok(())
+    }
+
+    fn names(&self, names: &[&str], stop: &AtomicBool) -> Result<Value> {
+        self.find("button,[role=button],[role=menuitem]", names, stop)
+    }
+
+    fn guard(&self, stop: &AtomicBool, dialog: bool) -> Result<()> {
+        if stop.load(Ordering::Acquire) {
+            bail!("Операция остановлена");
+        }
+        if self.state() != State::Ready {
+            bail!("Связь с WhatsApp прервана или появилось предупреждение");
+        }
+        let selector = if dialog {
+            "[role=alertdialog]"
+        } else {
+            "[role=alertdialog],[role=dialog][aria-modal=true]"
+        };
+        let blocked = self.eval("return [...document.querySelectorAll(arguments[0])].some(node => node.getClientRects().length)", json!([selector]))?;
+        if blocked == true {
+            bail!("WhatsApp показал диалог. Проверьте браузер.");
+        }
+        Ok(())
+    }
+
+    fn wait(
+        &self,
+        duration: Duration,
+        stop: &AtomicBool,
+        mut check: impl FnMut() -> Result<bool>,
+    ) -> Result<()> {
+        let began = Instant::now();
+        loop {
+            if stop.load(Ordering::Acquire) {
+                bail!("Операция остановлена");
+            }
+            if check()? {
+                return Ok(());
+            }
+            if began.elapsed() >= duration {
+                bail!("Интерфейс WhatsApp не подтвердил операцию");
+            }
+            thread::sleep(Duration::from_millis(250));
+        }
+    }
+
+    fn type_text(&self, field: &Value, text: &str) -> Result<()> {
+        let filled = self.eval(r"
+            const [field, text] = arguments;
+            field.focus();
+            if (field.matches('input,textarea')) field.select();
+            else { const range = document.createRange(); range.selectNodeContents(field);
+                   const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range); }
+            const ok = document.execCommand(text ? 'insertText' : 'delete', false, text);
+            const value = (field.value ?? field.innerText).replaceAll('\r\n', '\n');
+            return ok && value === text.replaceAll('\r\n', '\n');
+        ", json!([field, text]))?;
+        if filled != true {
+            bail!("Не удалось проверить введённый текст");
+        }
+        Ok(())
+    }
+
+    fn rename(&self, name: &str, stop: &AtomicBool) -> Result<()> {
+        let action = self
+            .names(
+                &[
+                    "Contact info",
+                    "Open contact info",
+                    "Данные контакта",
+                    "Информация о контакте",
+                ],
+                stop,
+            )
+            .or_else(|_| {
+                self.find(
+                    "#main header [data-testid='conversation-info-header-chat-title']",
+                    &[],
+                    stop,
+                )
+            })
+            .or_else(|_| self.find("#main header span[title]", &[], stop))?;
+        self.click(&action)?;
+        self.click(&self.names(
+            &[
+                "Edit contact",
+                "Edit name",
+                "Add contact",
+                "Add to contacts",
+                "Редактировать контакт",
+                "Изменить имя",
+                "Добавить контакт",
+                "Добавить в контакты",
+            ],
+            stop,
+        )?)?;
+        let selector = "input,[role=textbox]";
+        let first_names = ["First name", "Given name", "Name", "Имя"];
+        self.type_text(&self.find(selector, &first_names, stop)?, name)?;
+        if let Some(last) = self.element(selector, &["Last name", "Family name", "Фамилия"])?
+        {
+            self.type_text(&last, "")?;
+        }
+        let save = self.names(
+            &[
+                "Save",
+                "Save contact",
+                "Done",
+                "Сохранить",
+                "Сохранить контакт",
+                "Готово",
+            ],
+            stop,
+        )?;
+        self.guard(stop, true)?;
+        self.click(&save)?;
+        self.wait(Duration::from_secs(10), stop, || {
+            self.guard(stop, true)?;
+            Ok(self.element(selector, &first_names)?.is_none()
+                && self
+                    .element("#main header span, #main header [title]", &[name])?
+                    .is_some())
+        })
+        .context("Сохранение имени контакта не подтверждено")
+    }
+
+    fn bubbles(&self, confirmed: bool) -> Result<Vec<String>> {
+        Ok(serde_json::from_value(self.eval(r"
+            return [...document.querySelectorAll('#main [data-id^=true_]')]
+                .filter(n => n.getClientRects().length && (!arguments[0] || [...n.querySelectorAll('[data-icon=msg-check],[data-icon=msg-dblcheck]')].some(x => x.getClientRects().length)))
+                .map(n => n.dataset.id);
+        ", json!([confirmed]))?)?)
+    }
+
+    fn send_part(
+        &self,
+        button: &Value,
+        stop: &AtomicBool,
+        preview: bool,
+        clicked: &mut bool,
+    ) -> Result<()> {
+        let previous = self.bubbles(false)?;
+        self.guard(stop, preview)?;
+        *clicked = true;
+        self.click(button)?;
+        self.wait(Duration::from_secs(20), stop, || {
+            self.guard(stop, preview)?;
+            Ok(self
+                .bubbles(true)?
+                .into_iter()
+                .any(|id| !previous.contains(&id)))
+        })
+    }
+
+    pub fn send(&self, job: &Job, stop: &AtomicBool) -> Outcome {
+        let mut clicked = false;
+        let result = (|| -> Result<Status> {
+            self.guard(stop, false)?;
+            let number = job
+                .phone
+                .strip_prefix('+')
+                .ok_or_else(|| anyhow!("Международный номер должен начинаться с +"))?;
+            if number.len() < 7 || number.len() > 15 || !number.bytes().all(|b| b.is_ascii_digit())
+            {
+                bail!("Неверный номер");
+            }
+            if job.message.files.iter().any(|f| !Path::new(f).is_file()) {
+                bail!("Файл вложения недоступен");
+            }
+            let previous_document = self.eval("return performance.timeOrigin", json!([]))?;
+            self.navigate(&format!("{}send?phone={number}", self.base))?;
+            self.wait(Duration::from_secs(8), stop, || {
+                Ok(self.eval("return performance.timeOrigin", json!([]))? != previous_document)
+            })?;
+            let mut invalid = false;
+            self.wait(Duration::from_secs(25), stop, || {
+                match self.state() {
+                    State::Loading => return Ok(false),
+                    State::Ready => (),
+                    _ => bail!("WhatsApp недоступен или показал предупреждение"),
+                }
+                invalid = self.eval("return [...document.querySelectorAll('[role=alert],[role=alertdialog],[role=dialog]')].some(e => e.getClientRects().length && /phone number shared via url is invalid|недействительный номер|номер телефона.*не зарегистрирован/i.test(e.innerText))", json!([]))? == true;
+                Ok(invalid || self.element(EDITOR, &[])?.is_some())
+            })?;
+            if invalid {
+                return Ok(Status::Skipped);
+            }
+            if job.message.rename_contact {
+                self.rename(&job.name, stop)?;
+            }
+            let send = ["Send", "Отправить"];
+            if !job.message.text.trim().is_empty() {
+                self.guard(stop, false)?;
+                self.type_text(&self.find(EDITOR, &[], stop)?, &job.message.text)?;
+                let button = self.find(
+                    "#main footer button,#main footer [role=button]",
+                    &send,
+                    stop,
+                )?;
+                self.send_part(&button, stop, false, &mut clicked)?;
+            }
+            for path in &job.message.files {
+                self.guard(stop, false)?;
+                self.click(&self.names(&["Attach", "Прикрепить", "Вложить"], stop)?)?;
+                let absolute = std::path::absolute(path)?;
+                let media = matches!(
+                    absolute
+                        .extension()
+                        .and_then(|v| v.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase()
+                        .as_str(),
+                    "jpg" | "jpeg" | "png" | "gif" | "webp" | "mp4" | "mov" | "webm"
+                );
+                let input = self.eval(r"
+                    const files = [...document.querySelectorAll('input[type=file]')];
+                    const wanted = files.filter(e => arguments[0] ? /image\/|video\//.test(e.accept) : !/image\/|video\//.test(e.accept));
+                    return wanted.length === 1 ? wanted[0] : null;
+                ", json!([media]))?;
+                if input.get(ELEMENT).is_none() {
+                    bail!("Не удалось определить поле вложения");
+                }
+                let path = absolute
+                    .to_str()
+                    .ok_or_else(|| anyhow!("Неподдерживаемый путь вложения"))?;
+                self.command(
+                    "POST",
+                    &format!("/element/{}/value", Self::id(&input)),
+                    Some(json!({"text":path})),
+                )?;
+                let button = self.find(
+                    "button:not(footer *),[role=button]:not(footer *)",
+                    &send,
+                    stop,
+                )?;
+                self.send_part(&button, stop, true, &mut clicked)?;
+            }
+            Ok(Status::Sent)
+        })();
+        match result {
+            Ok(status) => Outcome {
+                status,
+                reason: if status == Status::Skipped {
+                    "Номер недоступен в WhatsApp.".into()
+                } else {
+                    String::new()
+                },
+                halt: false,
+            },
+            Err(error) => Outcome {
+                status: if clicked {
+                    Status::Unknown
+                } else if stop.load(Ordering::Acquire) {
+                    Status::Skipped
+                } else {
+                    Status::Failed
+                },
+                reason: if clicked {
+                    format!("{error}. Проверьте чат перед повтором.")
+                } else {
+                    error.to_string()
+                },
+                halt: clicked || !stop.load(Ordering::Acquire),
+            },
+        }
+    }
+
+    pub fn logout(&mut self) -> Result<()> {
+        let stop = AtomicBool::new(false);
+        self.guard(&stop, false)?;
+        let menu = self.find("#side button,#side [role=button]", &["Menu", "Меню"], &stop)?;
+        self.click(&menu)?;
+        self.click(&self.names(&["Log out", "Выход", "Выйти"], &stop)?)?;
+        if let Ok(button) = self.find(
+            "[role=dialog] button,[role=dialog] [role=button]",
+            &["Log out", "Выйти"],
+            &stop,
+        ) {
+            self.click(&button)?;
+        }
+        self.wait(Duration::from_secs(12), &stop, || {
+            Ok(self.state() == State::Login)
+        })
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        self.close();
+    }
+}

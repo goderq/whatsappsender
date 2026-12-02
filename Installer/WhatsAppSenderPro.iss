@@ -1,5 +1,5 @@
 ﻿#define AppName "WhatsApp Sender Pro"
-#define AppVersion "1.2.0"
+#define AppVersion "2.0.0"
 #ifndef PublishDir
 #define PublishDir "..\artifacts\publish"
 #endif
@@ -23,7 +23,7 @@ SetupArchitecture=x64
 PrivilegesRequired=lowest
 OutputDir={#OutputDir}
 OutputBaseFilename=WhatsAppSenderPro-Setup
-SetupIconFile=..\WhatsAppSender.App\app.ico
+SetupIconFile=..\assets\app.ico
 Compression=lzma2/fast
 SolidCompression=yes
 WizardStyle=modern
@@ -34,6 +34,17 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [Tasks]
 Name: "desktop"; Description: "Создать ярлык на рабочем столе"; Flags: unchecked
+
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\.playwright"
+Type: filesandordirs; Name: "{app}\Browsers\chromium-*"
+Type: filesandordirs; Name: "{app}\Browsers\ffmpeg-*"
+Type: files; Name: "{app}\WhatsAppSenderPro.dll"
+Type: files; Name: "{app}\WhatsAppSenderPro.deps.json"
+Type: files; Name: "{app}\WhatsAppSenderPro.runtimeconfig.json"
+Type: files; Name: "{app}\WhatsAppSender.*.dll"
+Type: files; Name: "{app}\Microsoft.Playwright.dll"
+Type: files; Name: "{app}\playwright.ps1"
 
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs

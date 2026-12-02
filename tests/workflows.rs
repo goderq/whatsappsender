@@ -1,0 +1,219 @@
+use anyhow::Result;
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+use whatsapp_sender_pro::{
+    browser::{Browser, State},
+    data::{Contact, Job, Message, Status, Store, now, personalize, phone},
+    table,
+};
+
+#[test]
+fn import_and_report_round_trip() -> Result<()> {
+    let sheets = table::from_text(
+        "№;клиенты;номера\n1;Кофейня;87011234567\n2;Филиал;77011234567\n3;Некорректный;123",
+    )?;
+    let (number, name) = sheets[0].columns("KZ");
+    assert_eq!((number, name), (2, Some(1)));
+    let (contacts, duplicates, invalid) = sheets[0].contacts(number, name, "KZ", "Заказы");
+    assert_eq!((contacts.len(), duplicates, invalid), (1, 1, 1));
+    assert_eq!(contacts[0].phone, "+77011234567");
+    assert_eq!(
+        personalize("Здравствуйте, {КЛИЕНТЫ}!", &contacts[0])?,
+        "Здравствуйте, Кофейня!"
+    );
+    assert!(personalize("{неизвестное}", &contacts[0]).is_err());
+    assert_eq!(phone("+14155552671", "KZ").as_deref(), Some("+14155552671"));
+
+    let temp = tempfile::tempdir()?;
+    let mut workbook = rust_xlsxwriter::Workbook::new();
+    let worksheet = workbook.add_worksheet();
+    worksheet
+        .write_string(0, 0, "клиенты")?
+        .write_string(0, 1, "номера")?
+        .write_string(1, 0, "Кофейня")?
+        .write_number(1, 1, 77011234567_f64)?;
+    workbook.save(temp.path().join("contacts.xlsx"))?;
+    let sheets = table::open(&temp.path().join("contacts.xlsx"))?;
+    assert_eq!(
+        sheets[0].contacts(1, Some(0), "KZ", "").0[0].phone,
+        "+77011234567"
+    );
+    table::report(&temp.path().join("report.csv"), &[])?;
+    table::report(&temp.path().join("report.xlsx"), &[])?;
+    Ok(())
+}
+
+#[test]
+fn legacy_records_optout_and_recovery() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("sender.sqlite");
+    let mut store = Store::open(&path)?;
+    store.0.execute("INSERT INTO contacts VALUES(?1,?2)", [
+        "+77011234567", r#"{"Phone":"+77011234567","Name":"Клиент","Fields":{"Компания":"Магазин"},"Consent":false,"Group":"","Excluded":false}"#
+    ])?;
+    let contacts = store.contacts()?;
+    let template = Message {
+        text: "Заказ для {Имя}".into(),
+        ..Default::default()
+    };
+    let id = store.create_campaign("Тест", now(), 0, &contacts, &template)?;
+    store.enable(id, false)?;
+    assert!(store.claim()?.is_none());
+    store.enable(id, true)?;
+    assert_eq!(store.claim()?.unwrap().message.text, "Заказ для Клиент");
+    drop(store);
+
+    let mut store = Store::open(&path)?;
+    assert_eq!(store.jobs()?[0].status, Status::Unknown);
+    assert!(!store.campaigns()?[0].enabled);
+    store.create_campaign(
+        "Повтор",
+        now(),
+        0,
+        &contacts,
+        &Message {
+            rename_contact: true,
+            ..template
+        },
+    )?;
+    assert_eq!(store.jobs()?[0].status, Status::Skipped);
+    let future = now() + 60_000;
+    store.create_campaign(
+        "Другая кампания",
+        future,
+        0,
+        &contacts,
+        &Message {
+            text: "Другое сообщение".into(),
+            ..Default::default()
+        },
+    )?;
+    assert!(store.claim()?.is_none());
+    store.optout(&contacts[0].phone, true)?;
+    assert_eq!(store.jobs()?[0].status, Status::Skipped);
+    let backup = temp.path().join("backup.sqlite");
+    store.backup(&backup)?;
+    assert_eq!(Store::open(&backup)?.optouts()?, store.optouts()?);
+    Ok(())
+}
+
+struct Fixture {
+    url: String,
+    stop: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Fixture {
+    fn start() -> Result<Self> {
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        listener.set_nonblocking(true)?;
+        let url = format!("http://{}/", listener.local_addr()?);
+        let stop = Arc::new(AtomicBool::new(false));
+        let signal = stop.clone();
+        let thread = thread::spawn(move || {
+            while !signal.load(Ordering::Acquire) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    thread::sleep(Duration::from_millis(20));
+                    continue;
+                };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut first = String::new();
+                let _ = BufReader::new(&stream).read_line(&mut first);
+                if first.is_empty() {
+                    continue;
+                }
+                let page = if first.contains("phone=77011234569") {
+                    "<div role='alert'>Account temporarily restricted</div>"
+                } else {
+                    include_str!("whatsapp.html")
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    page.len(),
+                    page
+                );
+            }
+        });
+        Ok(Self {
+            url,
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        let _ = self.thread.take().unwrap().join();
+    }
+}
+
+#[test]
+#[ignore = "requires matching local Chromium and ChromeDriver"]
+fn webdriver_checks_rename_attachments_and_platform_warning() -> Result<()> {
+    let fixture = Fixture::start()?;
+    let path = tempfile::tempdir()?;
+    let driver = std::env::var_os("WA_TEST_CHROMEDRIVER")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "chromedriver".into());
+    let chromium = std::env::var_os("WA_TEST_CHROMIUM").map(PathBuf::from);
+    let mut browser = Browser::with_tools(
+        path.path().join("profile"),
+        driver,
+        chromium,
+        &fixture.url,
+        true,
+    );
+    browser.open()?;
+    assert_eq!(browser.state(), State::Ready);
+    let contact = Contact {
+        phone: "+77011234567".into(),
+        name: "Клиент из Excel".into(),
+        ..Default::default()
+    };
+    let file = path.path().join("order.pdf");
+    std::fs::write(&file, b"%PDF")?;
+    let job = Job {
+        id: 1,
+        campaign: 1,
+        phone: contact.phone,
+        name: contact.name,
+        status: Status::Pending,
+        message: Message {
+            text: "Первая строка\nВторая строка".into(),
+            files: vec![file.display().to_string()],
+            rename_contact: true,
+        },
+        updated: None,
+        reason: String::new(),
+    };
+    let stop = AtomicBool::new(false);
+    let result = browser.send(&job, &stop);
+    assert_eq!(result.status, Status::Sent, "{result:?}");
+    let warning = browser.send(
+        &Job {
+            phone: "+77011234569".into(),
+            ..job
+        },
+        &stop,
+    );
+    assert!(
+        warning.halt,
+        "{warning:?}, browser state {:?}",
+        browser.state()
+    );
+    assert_eq!(browser.state(), State::Restricted);
+    assert!(Path::new(&path.path().join("profile")).exists());
+    Ok(())
+}

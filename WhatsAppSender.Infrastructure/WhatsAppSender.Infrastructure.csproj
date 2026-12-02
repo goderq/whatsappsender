@@ -1,6 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup></PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="../WhatsAppSender.Core/WhatsAppSender.Core.csproj" />
-  </ItemGroup>
-</Project>

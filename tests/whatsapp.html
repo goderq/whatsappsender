@@ -1,0 +1,51 @@
+<!doctype html><meta charset="utf-8">
+<aside id="pane-side">Chats</aside>
+<main id="main">
+<header><button aria-label="Contact info" onclick="contact.hidden=false"><span id="name">Старое имя</span></button></header>
+<section id="messages"></section>
+<footer>
+<div contenteditable="true" role="textbox"></div>
+<button aria-label="Send" onclick="sendText()">Send</button>
+<button aria-label="Attach" onclick="upload.hidden=false">Attach</button>
+</footer>
+</main>
+<section id="contact" hidden><button onclick="editor.hidden=false">Edit contact</button></section>
+<section id="editor" hidden>
+<label>First name <input id="first" value="Старое имя"></label>
+<label>Last name <input id="last" value="Фамилия"></label>
+<button onclick="saveName()">Save</button>
+</section>
+<input type="file" id="upload" hidden onchange="preview.hidden=false">
+<div id="preview" hidden><button aria-label="Send" onclick="sendFile()">Send</button></div>
+<script>
+let index = 0;
+function saveName() {
+    if (last.value !== '') return;
+    document.getElementById('name').textContent = first.value;
+    editor.hidden = true;
+    contact.hidden = true;
+}
+function add(text) {
+    const bubble = document.createElement('div');
+    bubble.dataset.id = 'true_test_' + ++index;
+    bubble.textContent = text;
+    const check = document.createElement('span');
+    check.dataset.icon = 'msg-check';
+    check.textContent = '✓';
+    bubble.append(check);
+    messages.append(bubble);
+}
+function sendText() {
+    const text = document.querySelector('[contenteditable]');
+    if (text.innerText === 'Первая строка\nВторая строка' && document.getElementById('name').textContent === 'Клиент из Excel') {
+        add(text.innerText);
+        text.innerText = '';
+    }
+}
+function sendFile() {
+    if (upload.files[0]?.name === 'order.pdf') {
+        add(upload.files[0].name);
+        preview.hidden = true;
+    }
+}
+</script>
