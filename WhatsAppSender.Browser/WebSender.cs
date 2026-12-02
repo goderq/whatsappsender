@@ -107,6 +107,11 @@ public sealed class WebSender : IWebSender, IAsyncDisposable
             if (!ready) return new(JobStatus.Failed, "Чат не загрузился или интерфейс изменился.", true);
             if (await InvalidNumberAsync(page)) return new(JobStatus.Skipped, "Номер недоступен в WhatsApp.");
             await RequireClearUiAsync(page);
+            if (job.Message.RenameContact)
+            {
+                await SaveContactNameAsync(page, job.Name, stop);
+                await RequireClearUiAsync(page);
+            }
             if (!string.IsNullOrWhiteSpace(job.Message.Text))
             {
                 await composer.FillAsync(job.Message.Text);
@@ -145,6 +150,65 @@ public sealed class WebSender : IWebSender, IAsyncDisposable
                 clicked ? $"{reason} Проверьте чат вручную, возможна частичная отправка." : reason, true);
         }
         finally { _gate.Release(); }
+    }
+
+    private async Task SaveContactNameAsync(IPage page, string name, CancellationToken stop)
+    {
+        if (string.IsNullOrWhiteSpace(name)) throw new WebStateException("Не задано имя контакта.");
+        var header = page.Locator("#main header");
+        var contactInfo = header.GetByRole(AriaRole.Button, new()
+        {
+            NameRegex = new Regex(@"^(Contact info|Информация о контакте|Данные контакта)$", RegexOptions.IgnoreCase)
+        })
+            .Filter(new() { Visible = true });
+        try
+        {
+            if (await contactInfo.CountAsync() == 0)
+                contactInfo = header.Locator("[data-testid='conversation-info-header-chat-title']").Filter(new() { Visible = true });
+            if (await contactInfo.CountAsync() == 0)
+                contactInfo = header.Locator("span[title]").Filter(new() { Visible = true });
+            stop.ThrowIfCancellationRequested();
+            await contactInfo.ClickAsync();
+
+            var editorAction = page.GetByRole(AriaRole.Button, new()
+            {
+                NameRegex = new Regex(@"^(Add (new )?contact|Add to contacts|Edit (contact|name)|Добавить (новый )?контакт|Добавить в контакты|Редактировать (контакт|имя)|Изменить (контакт|имя))$", RegexOptions.IgnoreCase)
+            }).Filter(new() { Visible = true });
+            stop.ThrowIfCancellationRequested();
+            await editorAction.ClickAsync();
+            var first = page.GetByRole(AriaRole.Textbox, new()
+            {
+                NameRegex = new Regex(@"^(First name|Given name|Name|Имя)$", RegexOptions.IgnoreCase)
+            }).Filter(new() { Visible = true });
+            var last = page.GetByRole(AriaRole.Textbox, new()
+            {
+                NameRegex = new Regex(@"^(Last name|Family name|Фамилия)$", RegexOptions.IgnoreCase)
+            }).Filter(new() { Visible = true });
+            await first.FillAsync(name);
+            if (await VisibleAsync(last)) await last.FillAsync("");
+
+            var save = page.GetByRole(AriaRole.Button, new()
+            {
+                NameRegex = new Regex(@"^(Save( contact)?|Done|Сохранить( контакт)?|Готово)$", RegexOptions.IgnoreCase)
+            }).Filter(new() { Visible = true });
+            if (await InspectAsync(page) != Connection.Ready || await VisibleAsync(page.Locator("[role='alertdialog']")))
+                throw new WebStateException("WhatsApp показал предупреждение перед сохранением контакта.");
+            stop.ThrowIfCancellationRequested();
+            await save.ClickAsync();
+
+            var updatedTitle = header.GetByText(name, new() { Exact = true });
+            if (!await WaitAsync(async () =>
+                {
+                    if (await InspectAsync(page) != Connection.Ready)
+                        throw new WebStateException("Связь с WhatsApp прервана при сохранении контакта.");
+                    return !await VisibleAsync(first) && await VisibleAsync(updatedTitle);
+                }, TimeSpan.FromSeconds(10), stop))
+                throw new WebStateException("WhatsApp не подтвердил новое имя контакта. Проверьте адресную книгу.");
+        }
+        catch (Exception error) when (error is PlaywrightException or System.TimeoutException)
+        {
+            throw new WebStateException("Не удалось подтвердить сохранение имени в адресной книге WhatsApp. Проверьте окно браузера.");
+        }
     }
 
     private async Task SendPartAsync(IPage page, ILocator button, Action markClicked, CancellationToken stop, bool attachmentPreview = false)

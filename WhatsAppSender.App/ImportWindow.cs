@@ -63,7 +63,7 @@ public sealed class ImportWindow : Window
         _phone.ItemsSource = sheet.Headers;
         _phone.SelectedIndex = sheet.DetectPhone(_region);
         _name.ItemsSource = _consent.ItemsSource = new[] { "Без столбца" }.Concat(sheet.Headers).ToArray();
-        _name.SelectedIndex = Find(sheet, "Имя", "Name", "ФИО", "Ф.И.О.") + 1;
+        _name.SelectedIndex = sheet.DetectName() + 1;
         _consent.SelectedIndex = Find(sheet, "Согласие", "Consent", "Opt-in", "OptIn") + 1;
         var table = new DataTable();
         _preview.Columns.Clear();

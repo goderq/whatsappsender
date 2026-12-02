@@ -181,6 +181,11 @@
        <Button Content="Продолжить" Command="{Binding Resume}"/>
        <Button Content="Стоп" Command="{Binding Stop}"/>
       </WrapPanel>
+      <WrapPanel Margin="0,4,0,0">
+       <CheckBox Content="Сохранить имена в контактах WhatsApp" IsChecked="{Binding RenameContacts}" VerticalAlignment="Center" Margin="0,0,18,5"/>
+       <TextBlock Text="Пауза между получателями, сек." VerticalAlignment="Center" Margin="0,0,8,5"/>
+       <ComboBox ItemsSource="{Binding Intervals}" SelectedItem="{Binding IntervalSeconds}" MinWidth="70" Margin="0,0,0,5" />
+      </WrapPanel>
       <TextBlock Text="{Binding Stats}" Style="{StaticResource Subtle}" Margin="0,5,0,5"/>
       <DockPanel>
        <TextBlock DockPanel.Dock="Right" Text="{Binding Elapsed}" Margin="10,0,0,0"/>

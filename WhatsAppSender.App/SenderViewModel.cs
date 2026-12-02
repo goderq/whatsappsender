@@ -43,6 +43,8 @@ public sealed class SenderViewModel : Observable
     private string _historySearch = "", _contactSearch = "", _groupFilter = "";
     private string _preview = "", _stats = "", _elapsed = "00:00:00";
     private string _region = "KZ";
+    private int _intervalSeconds = 10;
+    private bool _renameContacts;
     private bool _dark = true;
     private double _progress;
     private Contact? _selectedContact;
@@ -249,6 +251,17 @@ public sealed class SenderViewModel : Observable
     public string Stats { get => _stats; private set => Set(ref _stats, value); }
     public string Elapsed { get => _elapsed; private set => Set(ref _elapsed, value); }
     public double Progress { get => _progress; private set => Set(ref _progress, value); }
+    public int[] Intervals { get; } = [1, 5, 10, 15, 30, 60, 120, 300];
+    public int IntervalSeconds
+    {
+        get => _intervalSeconds;
+        set { Set(ref _intervalSeconds, value); _draftVersion++; }
+    }
+    public bool RenameContacts
+    {
+        get => _renameContacts;
+        set { Set(ref _renameContacts, value); _draftVersion++; }
+    }
     public string Region { get => _region; set { Set(ref _region, value); _draftVersion++; } }
     public string CampaignName { get => _campaignName; set => Set(ref _campaignName, value); }
     public DateTime? ScheduleDate { get => _scheduleDate; set => Set(ref _scheduleDate, value); }
@@ -299,10 +312,11 @@ public sealed class SenderViewModel : Observable
         try
         {
             await Task.Run(_store.Initialize);
-            var saved = await Task.Run(() => (_store.Setting("draft"), _store.Setting("theme"), _store.Setting("region")));
+            var saved = await Task.Run(() => (_store.Setting("draft"), _store.Setting("theme"), _store.Setting("region"), _store.Setting("interval")));
             if (saved.Item1 != null && JsonSerializer.Deserialize<Message>(saved.Item1) is { } draft) LoadMessage(draft);
             Dark = saved.Item2 != "light";
             Region = saved.Item3 ?? "KZ";
+            IntervalSeconds = int.TryParse(saved.Item4, out var seconds) ? (Intervals.Contains(seconds) ? seconds : 10) : 10;
             _savedDraftVersion = _draftVersion;
             await RefreshContactsAsync();
             Templates = await Task.Run(_store.Templates);
@@ -310,7 +324,7 @@ public sealed class SenderViewModel : Observable
             var runner = new QueueRunner(_browser, _store.HasDue, _store.Claim, _store.Finish, _store.DisableAll, _files.Record);
             runner.Changed += () => _dirty = true;
             runner.Notice += notice => _ui.InvokeAsync(() => { Status = notice; Notification?.Invoke(notice); });
-            _worker = Task.Run(() => runner.RunAsync(_shutdown.Token, () => _operation.Token, () => _paused));
+            _worker = Task.Run(() => runner.RunAsync(_shutdown.Token, () => _operation.Token, () => _paused, () => TimeSpan.FromSeconds(Volatile.Read(ref _intervalSeconds))));
             _ = _worker.ContinueWith(_ => _ui.InvokeAsync(() =>
             {
                 if (_closing) return;
@@ -416,6 +430,7 @@ public sealed class SenderViewModel : Observable
             recipients = VisibleContacts;
             if (recipients.Count == 0) throw new InvalidOperationException("Нет получателей в текущей выборке.");
         }
+        var rename = !test && RenameContacts;
         var denied = Optouts.ToHashSet();
         var entries = await Task.Run(() => recipients.Select(contact =>
         {
@@ -423,11 +438,13 @@ public sealed class SenderViewModel : Observable
                 return (contact, source, JobStatus.Skipped, "Отказ, исключение или отсутствие согласия.");
             try
             {
+                if (rename && string.IsNullOrWhiteSpace(contact.Name))
+                    throw new FormatException("Для переименования заполните столбец «клиенты».");
                 var renderContact = test && sample != null ? sample : contact;
                 var rendered = Content.Render(source.Text, renderContact);
                 if (string.IsNullOrWhiteSpace(rendered) && source.Files.Length == 0)
                     throw new FormatException("Текст после подстановки пуст.");
-                return (contact, new Message(rendered, source.Files), JobStatus.Pending, "");
+                return (contact, new Message(rendered, source.Files, rename), JobStatus.Pending, "");
             }
             catch (FormatException error) { return (contact, source, JobStatus.Failed, error.Message); }
         }).ToList());
@@ -435,9 +452,10 @@ public sealed class SenderViewModel : Observable
         var launchVersion = HashCode.Combine(_draftVersion, ContactSearch, GroupFilter, CampaignName, ScheduleDate, ScheduleTime, TestNumber, test);
         if (count > 0)
         {
+            var renameNotice = rename ? "\nИмена контактов WhatsApp будут обновлены перед отправкой." : "";
             var repeat = _confirmedLaunchVersion == launchVersion ? "\nЭта выборка уже запускалась из текущего черновика." : "";
             if (!Confirm((test ? $"Отправить тест на ваш номер {recipients[0].Phone}?"
-                : $"Создать кампанию для {count} получателей с согласием? Время: {due:dd.MM.yyyy HH:mm}.") + repeat)) return;
+                : $"Создать кампанию для {count} получателей с согласием? Время: {due:dd.MM.yyyy HH:mm}.") + renameNotice + repeat)) return;
             if (test || ScheduleDate == null) await EnsureConnectedAsync();
         }
         var title = test ? "Тестовая отправка" : (string.IsNullOrWhiteSpace(CampaignName) ? "Рассылка" : CampaignName.Trim());
@@ -538,7 +556,8 @@ public sealed class SenderViewModel : Observable
         var draft = JsonSerializer.Serialize(CurrentMessage());
         var theme = Dark ? "dark" : "light";
         var region = Region;
-        await Task.Run(() => { _store.Set("draft", draft); _store.Set("theme", theme); _store.Set("region", region); });
+        var seconds = IntervalSeconds;
+        await Task.Run(() => { _store.Set("draft", draft); _store.Set("theme", theme); _store.Set("region", region); _store.Set("interval", seconds.ToString(CultureInfo.InvariantCulture)); });
         _savedDraftVersion = version;
     }
 

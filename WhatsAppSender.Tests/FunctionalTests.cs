@@ -166,6 +166,49 @@ public sealed class FunctionalTests : IDisposable
     }
 
     [Fact]
+    public void DetectsClientSpreadsheetHeadersAndRendersTheMessage()
+    {
+        var sheet = ContactImport.Delimited("№;клиенты;номера;Согласие\n1;Клиент из Excel;77011234567;да");
+        Assert.Equal(1, sheet.DetectName());
+        Assert.Equal(2, sheet.DetectPhone("KZ"));
+        var contact = Assert.Single(sheet.Import(2, 1, 3, "KZ", "").Contacts);
+        Assert.Equal("+77011234567", contact.Phone);
+        Assert.Equal("Здравствуйте, Клиент из Excel!", Content.Render("Здравствуйте, {Имя}!", contact));
+    }
+
+    [Fact]
+    public async Task PlaywrightSavesContactBeforeSending()
+    {
+        await using var web = await Fixture.StartAsync();
+        await using var browser = new WebSender(FilePath("profile"), web.Uri, headless: true);
+        await browser.OpenAsync();
+        await browser.CompleteFixtureLoginAsync();
+        var job = new Job(1, 1, "+77011234561", "Клиент из Excel",
+            new("Первая строка\nВторая строка", [], RenameContact: true), JobStatus.Pending, null, "");
+        Assert.Equal(JobStatus.Sent, (await browser.SendAsync(job, default)).Status);
+        var failed = await browser.SendAsync(job with { Phone = "+77011234562" }, default);
+        Assert.Equal(JobStatus.Failed, failed.Status);
+        Assert.True(failed.Halt);
+        Assert.Contains("сохранение имени", failed.Reason);
+    }
+
+    [Fact]
+    public async Task RunnerWaitsBetweenRecipients()
+    {
+        using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var timestamps = new List<TimeSpan>();
+        var remaining = 2;
+        var runner = new QueueRunner(new ImmediateSender(), () => remaining > 0,
+            () => new Job(remaining--, 1, "+77011234561", "", new("Тест", []), JobStatus.Pending, null, ""),
+            (_, _) => { timestamps.Add(timer.Elapsed); if (remaining == 0) shutdown.Cancel(); },
+            () => { }, _ => { });
+        await runner.RunAsync(shutdown.Token, () => shutdown.Token, () => false, () => TimeSpan.FromMilliseconds(150));
+        Assert.Equal(2, timestamps.Count);
+        Assert.True(timestamps[1] - timestamps[0] >= TimeSpan.FromMilliseconds(140));
+    }
+
+    [Fact]
     public async Task PlaywrightStopsAfterClickIfSessionExpires()
     {
         await using var web = await Fixture.StartAsync();
@@ -205,10 +248,17 @@ public sealed class FunctionalTests : IDisposable
                     '8' => "<aside id='pane-side'>Chats</aside><div>Phone number shared via URL is invalid</div>",
                     '9' => "<aside id='pane-side'>Chats</aside><div>Account temporarily restricted</div>",
                     _ => """
-                        <aside id="pane-side">Chats</aside><main id="main"><div id="messages"></div>
+                        <aside id="pane-side">Chats</aside><main id="main">
+                        <header><button aria-label="Contact info" onclick="document.getElementById('contact').hidden=false"><span id="contact-title">Старое имя</span></button></header>
+                        <div id="messages"></div>
                         <footer><div contenteditable="true" role="textbox" aria-label="Message"></div>
                         <button aria-label="Send" onclick="sendText()">Send</button>
                         <button aria-label="Attach" onclick="document.getElementById('attach-menu').hidden=false">Attach</button></footer></main>
+                        <div id="contact" hidden><button onclick="openContact()">Edit contact</button></div>
+                        <div id="contact-form" hidden>
+                          <input aria-label="First name" value="Старое имя"><input aria-label="Last name" value="Фамилия">
+                          <button onclick="saveContact()">Save</button>
+                        </div>
                         <div id="attach-menu" hidden><button onclick="document.getElementById('upload').click()">Document</button></div>
                         <input type="file" id="upload" hidden onchange="document.getElementById('preview').hidden=false;document.getElementById('attach-menu').hidden=true">
                         <div id="preview" hidden><button aria-label="Send" onclick="sendFile()">Send</button></div>
@@ -224,7 +274,20 @@ public sealed class FunctionalTests : IDisposable
                           bubble.append(mark);
                           document.getElementById('messages').append(bubble);
                         }
+                        function openContact() {
+                          if (location.search.endsWith('2')) return;
+                          document.getElementById('contact-form').hidden = false;
+                        }
+                        function saveContact() {
+                          const first = document.querySelector('[aria-label="First name"]');
+                          const last = document.querySelector('[aria-label="Last name"]');
+                          if (last.value !== '') return;
+                          document.getElementById('contact-title').textContent = first.value;
+                          document.getElementById('contact-form').hidden = true;
+                          document.getElementById('contact').hidden = true;
+                        }
                         function sendText() {
+                          if (location.search.endsWith('1') && document.getElementById('contact-title').textContent !== 'Клиент из Excel') return;
                           if (location.search.endsWith('0')) {
                             document.body.innerHTML = '<canvas aria-label="QR code"></canvas>';
                             return;

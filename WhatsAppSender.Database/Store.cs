@@ -102,7 +102,8 @@ public sealed class Store(string path)
             if (status == JobStatus.Pending)
             {
                 using var duplicate = Command(db, """
-                    SELECT 1 FROM jobs WHERE phone=$phone AND payload=$payload AND status IN (0,1,5) LIMIT 1
+                    SELECT 1 FROM jobs WHERE phone=$phone AND status IN (0,1,5)
+                    AND json_remove(payload, '$.RenameContact')=json_remove($payload, '$.RenameContact') LIMIT 1
                     """, tx, ("$phone", entry.Contact.Phone), ("$payload", payload));
                 if (duplicate.ExecuteScalar() != null)
                 {

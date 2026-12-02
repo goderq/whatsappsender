@@ -9,11 +9,14 @@ namespace WhatsAppSender.Excel;
 
 public record Sheet(string Name, string[] Headers, string[][] Rows)
 {
+    public int DetectName() => Array.FindIndex(Headers, h => new[] { "Имя", "Name", "ФИО", "Ф.И.О.", "Клиент", "Клиенты" }
+        .Contains(h, StringComparer.OrdinalIgnoreCase));
+
     public int DetectPhone(string region)
     {
         var named = Array.FindIndex(Headers, h => h.Contains("телефон", StringComparison.OrdinalIgnoreCase)
             || h.Contains("phone", StringComparison.OrdinalIgnoreCase) || h.Equals("номер", StringComparison.OrdinalIgnoreCase)
-            || h.Contains("мобильн", StringComparison.OrdinalIgnoreCase));
+            || h.Equals("номера", StringComparison.OrdinalIgnoreCase) || h.Contains("мобильн", StringComparison.OrdinalIgnoreCase));
         if (named >= 0) return named;
         return Headers.Select((_, index) => (index, score: Rows.Take(100).Count(r => Content.NormalizePhone(Cell(r, index), region) != null)))
             .OrderByDescending(pair => pair.score).First().index;

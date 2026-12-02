@@ -6,7 +6,7 @@ public sealed class QueueRunner(IWebSender sender, Func<bool> hasDue, Func<Job?>
     public event Action<string>? Notice;
     public event Action? Changed;
 
-    public async Task RunAsync(CancellationToken shutdown, Func<CancellationToken> operationToken, Func<bool> paused)
+    public async Task RunAsync(CancellationToken shutdown, Func<CancellationToken> operationToken, Func<bool> paused, Func<TimeSpan>? interval = null)
     {
         while (!shutdown.IsCancellationRequested)
         {
@@ -42,10 +42,13 @@ public sealed class QueueRunner(IWebSender sender, Func<bool> hasDue, Func<Job?>
                         }
                         Changed?.Invoke();
                         if (result.Halt) Notice?.Invoke($"Очередь приостановлена. {result.Reason}");
+                        var delay = interval?.Invoke() ?? TimeSpan.Zero;
+                        if (delay > TimeSpan.Zero) await Task.Delay(delay, shutdown);
                         continue;
                     }
                 }
             }
+            catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { break; }
             catch (Exception error)
             {
                 log(error);

@@ -4,7 +4,9 @@ using PhoneNumbers;
 namespace WhatsAppSender.Core;
 
 public record Contact(string Phone, string Name, Dictionary<string,string> Fields, bool Consent, string Group = "", bool Excluded = false);
-public record Message(string Text, string[] Files);
+public record Message(string Text, string[] Files,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool RenameContact = false);
 public record Job(long Id, long Campaign, string Phone, string Name, Message Message, JobStatus Status, DateTimeOffset? Updated, string Reason);
 public record Campaign(long Id, string Name, DateTimeOffset Due, bool Enabled, int Duplicates);
 public record Template(string Name, Message Message);
@@ -45,7 +47,7 @@ public static partial class Content
         if (contact.Fields.TryGetValue(field, out var value)) return value;
         return field.ToUpperInvariant() switch
         {
-            "ИМЯ" => contact.Name,
+            "ИМЯ" or "КЛИЕНТ" or "КЛИЕНТЫ" => contact.Name,
             "НОМЕР" => contact.Phone,
             _ => throw new FormatException($"Отсутствует поле «{field}».")
         };
