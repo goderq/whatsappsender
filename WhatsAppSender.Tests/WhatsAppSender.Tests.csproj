@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><IsTestProject>true</IsTestProject></PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../WhatsAppSender.Core/WhatsAppSender.Core.csproj" />
+    <ProjectReference Include="../WhatsAppSender.Database/WhatsAppSender.Database.csproj" />
+    <ProjectReference Include="../WhatsAppSender.Browser/WhatsAppSender.Browser.csproj" />
+    <ProjectReference Include="../WhatsAppSender.Excel/WhatsAppSender.Excel.csproj" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+</Project>

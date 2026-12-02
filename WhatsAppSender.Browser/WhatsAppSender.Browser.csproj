@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../WhatsAppSender.Core/WhatsAppSender.Core.csproj" />
+    <PackageReference Include="Microsoft.Playwright" Version="1.65.2" />
+  </ItemGroup>
+</Project>

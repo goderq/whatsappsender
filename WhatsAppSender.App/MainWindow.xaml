@@ -1,0 +1,385 @@
+<Window x:Class="WhatsAppSender.App.MainWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ xmlns:local="clr-namespace:WhatsAppSender.App"
+ Title="WhatsApp Sender Pro" Icon="app.ico" Width="1320" Height="860" MinWidth="990" MinHeight="720"
+ WindowStartupLocation="CenterScreen" Background="{DynamicResource Surface}" Foreground="{DynamicResource Ink}"
+ FontFamily="Segoe UI Variable, Segoe UI" FontSize="14" AllowDrop="True" Drop="OnDrop">
+ <Window.Resources>
+  <SolidColorBrush x:Key="Surface" Color="#101915"/>
+  <SolidColorBrush x:Key="Panel" Color="#192720"/>
+  <SolidColorBrush x:Key="Field" Color="#101C16"/>
+  <SolidColorBrush x:Key="Line" Color="#30483B"/>
+  <SolidColorBrush x:Key="Ink" Color="#EFFAF3"/>
+  <SolidColorBrush x:Key="Muted" Color="#AAC3B5"/>
+  <SolidColorBrush x:Key="Accent" Color="#76E2AF"/>
+  <SolidColorBrush x:Key="AccentInk" Color="#07301D"/>
+  <Style TargetType="TextBlock">
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+  </Style>
+  <Style x:Key="Subtle" TargetType="TextBlock">
+   <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+   <Setter Property="TextWrapping" Value="Wrap"/>
+  </Style>
+  <Style x:Key="Heading" TargetType="TextBlock">
+   <Setter Property="FontSize" Value="28"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Margin" Value="0,0,0,12"/>
+  </Style>
+  <Style x:Key="Card" TargetType="Border">
+   <Setter Property="Padding" Value="16"/>
+   <Setter Property="CornerRadius" Value="12"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+   <Setter Property="Background" Value="{DynamicResource Panel}"/>
+  </Style>
+  <Style TargetType="Button">
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="Background" Value="{DynamicResource Field}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+   <Setter Property="Padding" Value="13,8"/>
+   <Setter Property="Margin" Value="0,0,7,5"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border x:Name="Chrome" CornerRadius="7" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}">
+       <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center" RecognizesAccessKey="True"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True">
+        <Trigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="Chrome" Storyboard.TargetProperty="Opacity" To=".75" Duration="0:0:.14"/></Storyboard></BeginStoryboard></Trigger.EnterActions>
+        <Trigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="Chrome" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:.14"/></Storyboard></BeginStoryboard></Trigger.ExitActions>
+       </Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Background" Value="{DynamicResource Accent}"/>
+   <Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+  </Style>
+  <Style TargetType="TextBox">
+   <Setter Property="Background" Value="{DynamicResource Field}"/>
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+   <Setter Property="CaretBrush" Value="{DynamicResource Ink}"/>
+   <Setter Property="Padding" Value="8,6"/>
+   <Setter Property="Margin" Value="0,0,8,5"/>
+  </Style>
+  <Style TargetType="CheckBox">
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+  </Style>
+  <Style TargetType="ListBox">
+   <Setter Property="Background" Value="{DynamicResource Field}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+  </Style>
+  <Style TargetType="DataGrid">
+   <Setter Property="AutoGenerateColumns" Value="False"/>
+   <Setter Property="IsReadOnly" Value="True"/>
+   <Setter Property="EnableRowVirtualization" Value="True"/>
+   <Setter Property="EnableColumnVirtualization" Value="True"/>
+   <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling"/>
+   <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
+   <Setter Property="GridLinesVisibility" Value="Horizontal"/>
+   <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource Line}"/>
+   <Setter Property="Background" Value="{DynamicResource Panel}"/>
+   <Setter Property="RowBackground" Value="{DynamicResource Panel}"/>
+   <Setter Property="AlternatingRowBackground" Value="{DynamicResource Field}"/>
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+   <Setter Property="HeadersVisibility" Value="Column"/>
+   <Setter Property="RowHeight" Value="33"/>
+   <Setter Property="SelectionMode" Value="Single"/>
+   <Setter Property="ColumnHeaderStyle">
+    <Setter.Value>
+     <Style TargetType="DataGridColumnHeader">
+      <Setter Property="Background" Value="{DynamicResource Field}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+      <Setter Property="Padding" Value="9"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+     </Style>
+    </Setter.Value>
+   </Setter>
+   <Setter Property="CellStyle">
+    <Setter.Value>
+     <Style TargetType="DataGridCell">
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Template">
+       <Setter.Value><ControlTemplate TargetType="DataGridCell"><Border Background="{TemplateBinding Background}" Padding="9,0"><ContentPresenter VerticalAlignment="Center"/></Border></ControlTemplate></Setter.Value>
+      </Setter>
+      <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{DynamicResource Line}"/></Trigger></Style.Triggers>
+     </Style>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <Style x:Key="NavigationItem" TargetType="TabItem">
+   <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="TabItem">
+      <Border x:Name="Item" CornerRadius="8" Padding="12,11" Margin="0,2" Background="Transparent">
+       <ContentPresenter ContentSource="Header" RecognizesAccessKey="True"/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Item" Property="Background" Value="{DynamicResource Field}"/></Trigger>
+       <Trigger Property="IsSelected" Value="True">
+        <Setter TargetName="Item" Property="Background" Value="{DynamicResource Line}"/>
+        <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+       </Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <DataTemplate x:Key="Workspace">
+   <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <Border Style="{StaticResource Card}" Margin="0,0,0,10">
+     <DockPanel LastChildFill="False">
+      <TextBlock Text="{Binding ConnectionLabel}" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,18,4"/>
+      <Button Command="{Binding OpenWhatsApp}" Content="Открыть WhatsApp"/>
+      <Button Command="{Binding ImportFile}" Style="{StaticResource Primary}" Content="Загрузить Excel"/>
+      <Button Command="{Binding ImportClipboard}" Content="Из буфера"/>
+     </DockPanel>
+    </Border>
+    <Grid Grid.Row="1" Margin="0,0,0,10">
+     <Grid.ColumnDefinitions><ColumnDefinition Width="1.25*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+     <Border Style="{StaticResource Card}">
+      <StackPanel>
+       <TextBlock Text="Сообщение" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
+       <TextBox Text="{Binding Body, UpdateSourceTrigger=PropertyChanged}" Height="98" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Margin="0,0,0,5"/>
+       <TextBlock Style="{StaticResource Subtle}" Text="*жирный*   _курсив_   ~зачёркнутый~   {Имя}   ·   Эмодзи Win + ."/>
+       <WrapPanel Margin="0,9,0,0">
+        <Button Content="Вложения" Command="{Binding Attach}"/>
+        <Button Content="Убрать файл" Command="{Binding RemoveAttachment}"/>
+        <Button Content="Предпросмотр" Command="{Binding PreviewMessage}"/>
+       </WrapPanel>
+       <ListBox ItemsSource="{Binding Attachments}" SelectedItem="{Binding SelectedAttachment}" Height="31"/>
+      </StackPanel>
+     </Border>
+     <Border Grid.Column="2" Style="{StaticResource Card}">
+      <DockPanel>
+       <TextBlock DockPanel.Dock="Top" Text="Предпросмотр" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,8"/>
+       <ScrollViewer VerticalScrollBarVisibility="Auto"><TextBlock local:MessagePreview.Text="{Binding Preview}" TextWrapping="Wrap"/></ScrollViewer>
+      </DockPanel>
+     </Border>
+    </Grid>
+    <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0,0,0,10">
+     <StackPanel>
+      <WrapPanel>
+       <TextBox Width="145" Text="{Binding CampaignName, UpdateSourceTrigger=PropertyChanged}" ToolTip="Название кампании"/>
+       <DatePicker Width="122" SelectedDate="{Binding ScheduleDate}" Margin="0,0,6,5" ToolTip="Без даты отправка начинается сразу"/>
+       <TextBox Width="68" Text="{Binding ScheduleTime, UpdateSourceTrigger=PropertyChanged}" ToolTip="Локальное время ЧЧ:ММ"/>
+       <Button Content="Запустить" Style="{StaticResource Primary}" Command="{Binding Start}"/>
+       <Button Content="Пауза" Command="{Binding Pause}"/>
+       <Button Content="Продолжить" Command="{Binding Resume}"/>
+       <Button Content="Стоп" Command="{Binding Stop}"/>
+      </WrapPanel>
+      <TextBlock Text="{Binding Stats}" Style="{StaticResource Subtle}" Margin="0,5,0,5"/>
+      <DockPanel>
+       <TextBlock DockPanel.Dock="Right" Text="{Binding Elapsed}" Margin="10,0,0,0"/>
+       <TextBlock DockPanel.Dock="Right" Text="{Binding Progress, StringFormat={}{0:F0}%}" Margin="10,0,0,0"/>
+       <ProgressBar Minimum="0" Maximum="100" Height="7" Value="{Binding Progress, Mode=OneWay}" Foreground="{DynamicResource Accent}"/>
+      </DockPanel>
+     </StackPanel>
+    </Border>
+    <DataGrid Grid.Row="3" ItemsSource="{Binding VisibleContacts}" SelectedItem="{Binding SelectedContact}">
+     <DataGrid.Columns>
+      <DataGridTextColumn Header="Телефон" Binding="{Binding Phone}" Width="160"/>
+      <DataGridTextColumn Header="Имя" Binding="{Binding Name}" Width="*"/>
+      <DataGridTextColumn Header="Группа" Binding="{Binding Group}" Width="*"/>
+      <DataGridCheckBoxColumn Header="Согласие" Binding="{Binding Consent}" Width="92"/>
+      <DataGridCheckBoxColumn Header="Исключён" Binding="{Binding Excluded}" Width="96"/>
+     </DataGrid.Columns>
+    </DataGrid>
+   </Grid>
+  </DataTemplate>
+ </Window.Resources>
+ <TabControl x:Name="Navigation" ItemContainerStyle="{StaticResource NavigationItem}" Background="Transparent">
+  <TabControl.Template>
+   <ControlTemplate TargetType="TabControl">
+    <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="220"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+     <Border Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
+      <DockPanel Margin="17,22,17,14">
+       <StackPanel DockPanel.Dock="Top" Margin="3,0,0,22">
+        <Image Source="app.ico" Width="42" Height="42" HorizontalAlignment="Left" Margin="0,0,0,9"/>
+        <TextBlock Text="WhatsApp" FontSize="23" FontWeight="Bold"/>
+        <TextBlock Text="Sender Pro" Foreground="{DynamicResource Accent}" FontSize="19" FontWeight="SemiBold"/>
+       </StackPanel>
+       <TextBlock DockPanel.Dock="Bottom" Text="{Binding ConnectionLabel}" Style="{StaticResource Subtle}" Margin="3,12,0,0"/>
+       <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/>
+      </DockPanel>
+     </Border>
+     <Grid Grid.Column="1" Margin="24,18,24,10">
+      <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <ContentPresenter ContentSource="SelectedContent"/>
+      <TextBlock Grid.Row="1" Text="{Binding Status}" Style="{StaticResource Subtle}" Margin="0,9,0,0"/>
+     </Grid>
+    </Grid>
+   </ControlTemplate>
+  </TabControl.Template>
+  <TabItem Header="⌂   Главная">
+   <DockPanel>
+    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="Главная"/>
+    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource Workspace}"/>
+   </DockPanel>
+  </TabItem>
+  <TabItem Header="＋   Новая рассылка">
+   <DockPanel>
+    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="Новая рассылка"/>
+    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource Workspace}"/>
+   </DockPanel>
+  </TabItem>
+  <TabItem Header="♙   Контакты">
+   <DockPanel>
+    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="Контакты"/>
+    <WrapPanel DockPanel.Dock="Top">
+     <Button Content="Импорт файла" Command="{Binding ImportFile}"/>
+     <Button Content="Из буфера" Command="{Binding ImportClipboard}"/>
+     <TextBox Width="150" Text="{Binding ContactSearch, UpdateSourceTrigger=PropertyChanged}" ToolTip="Поиск по имени или номеру"/>
+     <TextBox Width="130" Text="{Binding GroupFilter, UpdateSourceTrigger=PropertyChanged}" ToolTip="Получатели из групп с этим названием"/>
+     <Button Content="Согласие" Command="{Binding ChangeConsent}"/>
+     <Button Content="Исключение" Command="{Binding ChangeExclusion}"/>
+    </WrapPanel>
+    <WrapPanel DockPanel.Dock="Top" Margin="0,5,0,5">
+     <TextBlock Text="Группа контакта" Margin="0,7,8,0"/>
+     <TextBox Width="140" Text="{Binding GroupName, UpdateSourceTrigger=PropertyChanged}"/>
+     <Button Content="Назначить группу" Command="{Binding SetGroup}"/>
+    </WrapPanel>
+    <Border DockPanel.Dock="Bottom" Style="{StaticResource Card}" Margin="0,10,0,0">
+     <DockPanel>
+      <TextBlock DockPanel.Dock="Top" Text="Отказавшиеся получатели" FontSize="17" FontWeight="SemiBold" Margin="0,0,0,8"/>
+      <WrapPanel DockPanel.Dock="Top">
+       <TextBox Width="185" Text="{Binding OptoutNumber, UpdateSourceTrigger=PropertyChanged}" ToolTip="Телефон"/>
+       <Button Content="Добавить отказ" Command="{Binding AddOptout}"/>
+       <Button Content="Удалить выбранный отказ" Command="{Binding RemoveOptout}"/>
+      </WrapPanel>
+      <ListBox Height="65" ItemsSource="{Binding Optouts}" SelectedItem="{Binding SelectedOptout}"/>
+     </DockPanel>
+    </Border>
+    <DataGrid ItemsSource="{Binding VisibleContacts}" SelectedItem="{Binding SelectedContact}">
+     <DataGrid.Columns>
+      <DataGridTextColumn Header="Телефон" Binding="{Binding Phone}" Width="150"/>
+      <DataGridTextColumn Header="Имя" Binding="{Binding Name}" Width="*"/>
+      <DataGridTextColumn Header="Группа" Binding="{Binding Group}" Width="*"/>
+      <DataGridCheckBoxColumn Header="Согласие" Binding="{Binding Consent}" Width="95"/>
+      <DataGridCheckBoxColumn Header="Исключён" Binding="{Binding Excluded}" Width="95"/>
+     </DataGrid.Columns>
+    </DataGrid>
+   </DockPanel>
+  </TabItem>
+  <TabItem Header="▤   Шаблоны">
+   <DockPanel>
+    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="Шаблоны"/>
+    <WrapPanel DockPanel.Dock="Top">
+     <TextBox Width="210" Text="{Binding TemplateName, UpdateSourceTrigger=PropertyChanged}" ToolTip="Имя шаблона"/>
+     <Button Command="{Binding SaveTemplate}" Content="Сохранить черновик как шаблон"/>
+     <Button Command="{Binding OpenTemplate}" Content="Загрузить в редактор"/>
+     <Button Command="{Binding DeleteTemplate}" Content="Удалить"/>
+    </WrapPanel>
+    <DataGrid ItemsSource="{Binding Templates}" SelectedItem="{Binding SelectedTemplate}" Margin="0,8,0,0">
+     <DataGrid.Columns>
+      <DataGridTextColumn Header="Название" Binding="{Binding Name}" Width="230"/>
+      <DataGridTextColumn Header="Сообщение" Binding="{Binding Message.Text}" Width="*"/>
+     </DataGrid.Columns>
+    </DataGrid>
+   </DockPanel>
+  </TabItem>
+  <TabItem Header="◴   Очередь">
+   <DockPanel>
+    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="Очередь"/>
+    <WrapPanel DockPanel.Dock="Top">
+     <ComboBox Width="290" ItemsSource="{Binding Campaigns}" SelectedItem="{Binding SelectedCampaign}" Margin="0,0,8,5">
+      <ComboBox.ItemTemplate><DataTemplate><StackPanel Orientation="Horizontal"><TextBlock Text="{Binding Name}" Foreground="#18261D"/><TextBlock Text="{Binding Due, StringFormat=dd.MM HH:mm}" Foreground="#18261D" Margin="8,0,0,0"/></StackPanel></DataTemplate></ComboBox.ItemTemplate>
+     </ComboBox>
+     <Button Content="Пауза" Command="{Binding Pause}"/>
+     <Button Content="Продолжить" Command="{Binding Resume}"/>
+     <Button Content="Стоп" Command="{Binding Stop}"/>
+    </WrapPanel>
+    <TextBlock DockPanel.Dock="Top" Text="{Binding Stats}" Style="{StaticResource Subtle}" Margin="0,6,0,8"/>
+    <ProgressBar DockPanel.Dock="Top" Height="7" Margin="0,0,0,8" Value="{Binding Progress, Mode=OneWay}" Foreground="{DynamicResource Accent}"/>
+    <DataGrid ItemsSource="{Binding Queue}">
+     <DataGrid.Columns>
+      <DataGridTextColumn Header="Телефон" Binding="{Binding Phone}" Width="140"/>
+      <DataGridTextColumn Header="Имя" Binding="{Binding Name}" Width="120"/>
+      <DataGridTextColumn Header="Сообщение" Binding="{Binding Text}" Width="*"/>
+      <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="155"/>
+      <DataGridTextColumn Header="Причина" Binding="{Binding Reason}" Width="*"/>
+     </DataGrid.Columns>
+    </DataGrid>
+   </DockPanel>
+  </TabItem>
+  <TabItem Header="◷   История">
+   <DockPanel>
+    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="История"/>
+    <WrapPanel DockPanel.Dock="Top">
+     <TextBox Width="230" Text="{Binding HistorySearch, UpdateSourceTrigger=PropertyChanged}" ToolTip="Номер, имя, сообщение или ошибка"/>
+     <ComboBox Width="165" ItemsSource="{Binding HistoryStatuses}" SelectedItem="{Binding HistoryStatus}" DisplayMemberPath="Label" Margin="0,0,8,5"/>
+     <Button Command="{Binding Export}" Content="Экспорт в Excel или CSV"/>
+    </WrapPanel>
+    <DataGrid ItemsSource="{Binding VisibleHistory}" Margin="0,5,0,0">
+     <DataGrid.Columns>
+      <DataGridTextColumn Header="Телефон" Binding="{Binding Phone}" Width="135"/>
+      <DataGridTextColumn Header="Имя" Binding="{Binding Name}" Width="100"/>
+      <DataGridTextColumn Header="Сообщение" Binding="{Binding Text}" Width="*"/>
+      <DataGridTextColumn Header="Дата и время" Binding="{Binding Updated, StringFormat=dd.MM.yyyy HH:mm}" Width="145"/>
+      <DataGridTextColumn Header="Статус" Binding="{Binding Status}" Width="155"/>
+      <DataGridTextColumn Header="Причина" Binding="{Binding Reason}" Width="*"/>
+     </DataGrid.Columns>
+    </DataGrid>
+   </DockPanel>
+  </TabItem>
+  <TabItem Header="◉   WhatsApp">
+   <StackPanel>
+    <TextBlock Style="{StaticResource Heading}" Text="WhatsApp"/>
+    <Border Style="{StaticResource Card}" Margin="0,0,0,10">
+     <StackPanel>
+      <TextBlock Text="{Binding ConnectionLabel}" Foreground="{DynamicResource Accent}" FontSize="21" FontWeight="SemiBold"/>
+      <TextBlock Style="{StaticResource Subtle}" Margin="0,8,0,12" Text="Откройте WhatsApp Web. На телефоне откройте «Связанные устройства» и отсканируйте QR-код в Chromium."/>
+      <WrapPanel>
+       <Button Command="{Binding OpenWhatsApp}" Style="{StaticResource Primary}" Content="Открыть WhatsApp Web"/>
+       <Button Command="{Binding Diagnostics}" Content="Диагностика"/>
+       <Button Command="{Binding SignOut}" Content="Выйти из аккаунта"/>
+       <Button Command="{Binding ForgetSession}" Content="Удалить локальный профиль"/>
+      </WrapPanel>
+     </StackPanel>
+    </Border>
+    <Border Style="{StaticResource Card}">
+     <StackPanel>
+      <TextBlock Text="Тест на собственном номере" FontSize="18" Margin="0,0,0,9"/>
+      <WrapPanel><TextBox Width="185" Text="{Binding TestNumber, UpdateSourceTrigger=PropertyChanged}" ToolTip="Собственный номер"/><Button Command="{Binding Test}" Content="Отправить тест"/></WrapPanel>
+     </StackPanel>
+    </Border>
+   </StackPanel>
+  </TabItem>
+  <TabItem Header="⚙   Настройки">
+   <StackPanel>
+    <TextBlock Style="{StaticResource Heading}" Text="Настройки"/>
+    <Border Style="{StaticResource Card}" Margin="0,0,0,10">
+     <StackPanel>
+      <CheckBox Content="Тёмная тема" IsChecked="{Binding Dark}" Margin="0,0,0,12"/>
+      <WrapPanel><TextBlock Text="Регион номеров без кода страны" Margin="0,6,12,0"/>
+       <TextBox Width="75" Text="{Binding Region, UpdateSourceTrigger=PropertyChanged}" MaxLength="2" CharacterCasing="Upper"/>
+       <Button Content="Сохранить настройки и черновик" Command="{Binding SaveDraft}"/>
+      </WrapPanel>
+      <TextBlock Style="{StaticResource Subtle}" Text="Ctrl+O — импорт · Ctrl+S — черновик · Ctrl+Shift+P — пауза"/>
+     </StackPanel>
+    </Border>
+    <Border Style="{StaticResource Card}">
+     <WrapPanel>
+      <Button Content="Резервная копия базы" Command="{Binding Backup}"/>
+      <Button Content="Журнал ошибок" Command="{Binding ShowLog}"/>
+      <Button Content="Удалить локальные данные" Command="{Binding ClearData}"/>
+     </WrapPanel>
+    </Border>
+   </StackPanel>
+  </TabItem>
+ </TabControl>
+</Window>
