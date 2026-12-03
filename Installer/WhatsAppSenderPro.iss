@@ -1,5 +1,5 @@
 ﻿#define AppName "WhatsApp Sender Pro"
-#define AppVersion "2.0.1"
+#define AppVersion "2.0.2"
 #ifndef PublishDir
 #define PublishDir "..\artifacts\publish"
 #endif

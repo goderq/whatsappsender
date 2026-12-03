@@ -341,6 +341,12 @@ impl Browser {
         control.ok_or_else(|| anyhow!("Элемент интерфейса не найден"))
     }
 
+    fn contact_ui_summary(&self) -> String {
+        self.eval(include_str!("dom-contact.js"), json!(["diagnostics", []]))
+            .map(|value| format!("Состояние элементов WhatsApp: {value}"))
+            .unwrap_or_else(|_| "Элементы окна WhatsApp недоступны".into())
+    }
+
     fn rename(&self, name: &str, stop: &AtomicBool) -> Result<()> {
         let contact = self
             .wait_control("open", &[], stop)
@@ -349,6 +355,8 @@ impl Browser {
         let edit = [
             "Edit contact",
             "Edit name",
+            "Edit contact info",
+            "Update contact",
             "Add contact",
             "Add to contacts",
             "Create new contact",
@@ -356,12 +364,17 @@ impl Browser {
             "Изменить контакт",
             "Изменить имя",
             "Добавить контакт",
+            "Добавить новый контакт",
+            "Редактировать данные контакта",
+            "Изменить данные контакта",
+            "Обновить контакт",
             "Добавить в контакты",
             "Создать контакт",
         ];
+        let opened = Instant::now();
         let mut option = None;
         let mut menu_opened = false;
-        self.wait(Duration::from_secs(12), stop, || {
+        self.wait(Duration::from_secs(8), stop, || {
             self.guard(stop, true)?;
             option = self.control("edit", &edit)?;
             if option.is_none()
@@ -371,13 +384,31 @@ impl Browser {
                 self.click(&menu)?;
                 menu_opened = true;
             }
-            Ok(option.is_some())
+            Ok(option.is_some() || opened.elapsed() >= Duration::from_secs(4))
         })
-        .context("Команда добавления или изменения контакта")?;
+        .context("Поиск редактирования в карточке контакта")?;
+        if option.is_none() {
+            if let Some(close) = self.control("close", &[])? {
+                self.click(&close)
+                    .context("Закрытие карточки перед открытием меню чата")?;
+            }
+            let menu = self.wait_control("chat-menu", &[], stop).with_context(|| {
+                format!(
+                    "В карточке нет команды редактирования. Меню в шапке чата не найдено. {}",
+                    self.contact_ui_summary()
+                )
+            })?;
+            self.guard(stop, true)?;
+            self.click(&menu).context("Открытие меню в шапке чата")?;
+            option = Some(self.wait_control("edit", &edit, stop).context(
+                "WhatsApp не показал добавление или изменение контакта в меню карточки и чата",
+            )?);
+        }
+        self.guard(stop, true)?;
         self.click(&option.unwrap())
             .context("Открытие формы контакта")?;
 
-        let first_names = ["First name", "Given name", "Имя"];
+        let first_names = ["First name", "Given name", "Имя", "Имя контакта"];
         let first = self
             .wait_control("first", &first_names, stop)
             .context("Поле имени контакта")?;
@@ -392,9 +423,11 @@ impl Browser {
                 &[
                     "Save",
                     "Save contact",
+                    "Save changes",
                     "Done",
                     "Сохранить",
                     "Сохранить контакт",
+                    "Сохранить изменения",
                     "Готово",
                 ],
                 stop,
@@ -405,14 +438,17 @@ impl Browser {
             .context("Нажатие кнопки сохранения контакта")?;
         self.wait(Duration::from_secs(15), stop, || {
             self.guard(stop, true)?;
-            Ok(self.control("first", &first_names)?.is_none()
-                && self.control("title", &[name])?.is_some())
+            Ok(self.control("first", &first_names)?.is_none())
         })
-        .context("Новое имя не подтверждено в шапке чата")?;
+        .context("Форма контакта не закрылась после сохранения")?;
         if let Some(close) = self.control("close", &[])? {
             self.click(&close).context("Закрытие карточки контакта")?;
         }
-        Ok(())
+        self.wait(Duration::from_secs(10), stop, || {
+            self.guard(stop, true)?;
+            Ok(self.control("title", &[name])?.is_some())
+        })
+        .context("Новое имя не подтверждено в шапке чата")
     }
 
     fn bubbles(&self, confirmed: bool) -> Result<Vec<String>> {

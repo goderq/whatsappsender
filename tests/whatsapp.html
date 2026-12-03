@@ -1,7 +1,13 @@
 <!doctype html><meta charset="utf-8">
 <aside id="pane-side">Chats</aside>
 <main id="main">
-<header><button onclick="document.getElementById('contact').hidden=false"><span data-testid="conversation-info-header-chat-title" id="name">Старое имя</span></button></header>
+<header>
+<button onclick="document.getElementById('contact').hidden=false"><span data-testid="conversation-info-header-chat-title" id="name">Старое имя</span></button>
+<div tabindex="0" onclick="openChatMenu()"><span data-icon="more-refreshed">⋮</span></div>
+<div id="chat-menu" role="menu" hidden>
+<li tabindex="0" onclick="openEditor()"><span>Редактировать данные контакта</span></li>
+</div>
+</header>
 <section id="messages"></section>
 <footer>
 <div contenteditable="true" aria-label="Введите сообщение"></div>
@@ -9,20 +15,33 @@
 <button aria-label="Attach" onclick="upload.hidden=false">Attach</button>
 </footer>
 </main>
-<aside id="contact" data-testid="contact-info-drawer" hidden>
-<button data-testid="contact-info-menu" onclick="menu.hidden=false">⋮</button>
+<div id="contact" hidden>
+<div id="card-header" style="display:flex;align-items:center;gap:8px;width:280px">
+<button aria-label="Закрыть" onclick="document.getElementById('contact').hidden=true"><svg width="14" height="14"><path d="m1 1 12 12m0-12L1 13"/></svg><span data-icon="x" hidden>×</span></button>
+<div>Данные контакта</div>
+<button id="card-pencil" style="margin-left:auto" onclick="openEditor()"><svg width="14" height="14"><path d="m2 12 9-9 2 2-9 9z"/></svg></button>
+</div>
+<div id="card-menu" tabindex="0" onclick="menu.hidden=false"><span data-icon="more">⋮</span></div>
 <div id="menu" hidden><button role="menuitem" onclick="openEditor()">Изменить контакт</button></div>
 <section id="editor" hidden>
 <input id="first" name="given-name" value="Старое имя"><input id="last" name="family-name" value="Фамилия">
-<button onclick="saveName()"><span data-icon="checkmark">✓</span></button>
+<button aria-label="Готово" onclick="saveName()"><span data-icon="checkmark">✓</span></button>
 </section>
-</aside>
+</div>
 <input type="file" id="upload" hidden onchange="preview.hidden=false">
 <div id="preview" hidden><button aria-label="Send" onclick="sendFile()">Send</button></div>
 <script>
 if (location.search) document.getElementById('pane-side').hidden = true;
+if (!location.search.endsWith('4')) document.getElementById('card-pencil').remove();
+if (location.search.endsWith('3') || location.search.endsWith('4')) document.getElementById('card-menu').remove();
+function openChatMenu() {
+    if (!document.getElementById('contact').hidden) return;
+    document.getElementById('chat-menu').hidden = false;
+}
 function openEditor() {
     menu.hidden = true;
+    document.getElementById('chat-menu').hidden = true;
+    document.getElementById('contact').hidden = false;
     editor.hidden = false;
     if (location.search.endsWith('2')) first.remove();
 }
