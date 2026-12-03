@@ -1,6 +1,6 @@
 [package]
 name = "whatsapp-sender-pro"
-version = "2.0.2"
+version = "2.0.3"
 edition = "2024"
 
 [[bin]]
@@ -42,4 +42,4 @@ debug = 0
 incremental = false
 
 [profile.release]
-strip = "debuginfo"
+strip = "symbols"

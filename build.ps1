@@ -40,7 +40,26 @@ foreach ($archive in @('chrome-win64.zip', 'chromedriver-win64.zip')) {
     Expand-Archive $zip -DestinationPath $bundled -Force
 }
 Move-Item (Join-Path $bundled 'chrome-win64') (Join-Path $bundled 'Chromium')
-Move-Item (Join-Path $bundled 'chromedriver-win64\chromedriver.exe') $bundled
+$driver = Join-Path $bundled 'chromedriver-win64'
+Get-ChildItem $driver -File | Move-Item -Destination $bundled
+Remove-Item $driver
+
+$chromium = Join-Path $bundled 'Chromium'
+$allowed = Get-Content 'browser-locales.txt' | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+$locales = Join-Path $chromium 'locales'
+foreach ($locale in $allowed) {
+    if (!(Test-Path (Join-Path $locales "$locale.pak") -PathType Leaf)) {
+        throw "В Chromium отсутствует языковой пакет $locale."
+    }
+}
+Get-ChildItem $locales -File -Filter '*.pak' | Where-Object { $_.BaseName.Split('_')[0] -notin $allowed } | Remove-Item
+$hyphenation = $allowed | ForEach-Object { "hyph-$($_.ToLowerInvariant()).hyb" }
+$dictionary = Join-Path $chromium 'hyphen-data'
+if (Test-Path $dictionary -PathType Container) {
+    Get-ChildItem $dictionary -File -Filter '*.hyb' | Where-Object { $_.Name -notin $hyphenation } | Remove-Item
+}
+$browserInstaller = Join-Path $chromium 'setup.exe'
+if (Test-Path $browserInstaller -PathType Leaf) { Remove-Item $browserInstaller }
 
 $previousChrome = $env:WA_TEST_CHROMIUM
 $previousDriver = $env:WA_TEST_CHROMEDRIVER

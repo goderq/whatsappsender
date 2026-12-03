@@ -4,7 +4,7 @@
 
 ## Установка
 
-- Запустите `WhatsAppSenderPro-Setup.exe` или распакуйте портативный ZIP и запустите `WhatsAppSenderPro.exe` из полученной папки. Сохраните каталог `Browsers` рядом с EXE. В дистрибутив входят совместимые Chromium и ChromeDriver.
+- Запустите `WhatsAppSenderPro-Setup.exe` или распакуйте портативный ZIP и запустите `WhatsAppSenderPro.exe` из полученной папки. Сохраните каталог `Browsers` рядом с EXE. В дистрибутив входят совместимые Chromium и ChromeDriver. Установщик доступен на русском и английском. Chromium использует русскую локаль на русскоязычной Windows и английскую в остальных случаях. Интерфейс Sender остаётся русскоязычным.
 - Установленная версия использует прежнюю папку `%LOCALAPPDATA%\WhatsAppSenderPro`. Для обновления сначала закройте прежнюю версию. Установщик сохраняет базу `sender.sqlite` и профиль `Browser`. Портативная версия использует `Data` рядом с программой. При переносе существующей портативной установки сохраните папку `Data`.
 - Rust-версия читает прежние таблицы и JSON-записи SQLite. Перед обновлением можно сделать резервную копию базы. Если WhatsApp завершил сессию или Chromium не восстановил её, отсканируйте новый QR-код.
 
@@ -29,7 +29,7 @@
 .\build.ps1 -Inno 'C:\Tools\Inno Setup\ISCC.exe'
 ```
 
-Скрипт скачивает закреплённую версию Chromium и ChromeDriver, запускает тесты и создаёт дистрибутивы в `artifacts`. Параметр `-SkipInstaller` оставляет портативную сборку. Для проверки без браузера выполните `cargo test --locked --no-default-features`. Чтобы проверить WebDriver на локальном HTML-стенде, укажите `WA_TEST_CHROMEDRIVER` и `WA_TEST_CHROMIUM` и добавьте `-- --include-ignored`.
+Скрипт скачивает закреплённую версию Chromium и ChromeDriver, оставляет только ресурсы из списка `browser-locales.txt`, запускает тесты и создаёт дистрибутивы в `artifacts`. Параметр `-SkipInstaller` оставляет портативную сборку. Для проверки без браузера выполните `cargo test --locked --no-default-features`. Чтобы проверить WebDriver на локальном HTML-стенде, укажите `WA_TEST_CHROMEDRIVER` и `WA_TEST_CHROMIUM` и добавьте `-- --include-ignored`.
 
 - `src/data.rs`, `src/schema.sql` — данные и очередь SQLite.
 - `src/browser.rs`, `src/dom-*.js` — WebDriver и выбор элементов видимого интерфейса.

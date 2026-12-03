@@ -11,6 +11,29 @@ use std::{
 };
 
 const SITE: &str = "https://web.whatsapp.com/";
+#[cfg(windows)]
+fn browser_locale() -> &'static str {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetUserDefaultUILanguage() -> u16;
+    }
+    // Windows LANGID packs the primary language into its lower ten bits.
+    match unsafe { GetUserDefaultUILanguage() } {
+        lang if lang & 0x03ff == 0x19 => "ru",
+        0x0809 => "en-GB",
+        _ => "en-US",
+    }
+}
+
+#[cfg(not(windows))]
+fn browser_locale() -> &'static str {
+    match std::env::var("LANG").as_deref() {
+        Ok(lang) if lang.starts_with("ru_") => "ru",
+        Ok(lang) if lang.starts_with("en_GB") => "en-GB",
+        _ => "en-US",
+    }
+}
+
 const EDITOR: &str = "#main footer [contenteditable=true]";
 const ELEMENT: &str = "element-6066-11e4-a52e-4f735466cecf";
 
@@ -174,7 +197,10 @@ impl Browser {
                     .request("GET", "/status", None)
                     .is_ok_and(|v| v["ready"] == true))
             })?;
-            let mut args = vec![format!("--user-data-dir={}", self.profile.display())];
+            let mut args = vec![
+                format!("--user-data-dir={}", self.profile.display()),
+                format!("--lang={}", browser_locale()),
+            ];
             if self.headless {
                 args.push("--headless=new".into());
             }
