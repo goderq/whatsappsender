@@ -398,6 +398,8 @@ fn webdriver_checks_rename_attachments_and_platform_warning() -> Result<()> {
     );
     assert_eq!(blocked_dialog.status, Status::Failed);
     assert!(blocked_dialog.halt && blocked_dialog.reason.contains("WhatsApp показал диалог"));
+    browser.open()?;
+    assert_eq!(browser.state(), State::Ready);
     let warning = browser.send(
         &Job {
             phone: "+77011234569".into(),
