@@ -336,21 +336,88 @@ impl Browser {
         }
     }
 
-    fn type_text(&self, field: &Value, text: &str) -> Result<()> {
-        let filled = self.eval(r"
+    fn type_text(&self, field: &Value, text: &str, stop: &AtomicBool) -> Result<()> {
+        self.eval(
+            r"
             const [field, text] = arguments;
             field.focus();
-            if (field.matches('input,textarea')) field.select();
-            else { const range = document.createRange(); range.selectNodeContents(field);
-                   const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range); }
-            const ok = document.execCommand(text ? 'insertText' : 'delete', false, text);
-            const value = (field.value ?? field.innerText).replaceAll('\r\n', '\n');
-            return (ok || (!text && !value)) && value === text.replaceAll('\r\n', '\n');
-        ", json!([field, text]))?;
-        if filled != true {
-            bail!("Не удалось проверить введённый текст");
+            const range = document.createRange();
+            range.selectNodeContents(field);
+            const selection = getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            document.execCommand('insertText', false, text);
+        ",
+            json!([field, text]),
+        )?;
+        self.wait(Duration::from_secs(3), stop, || {
+            Ok(self.eval(
+                r"
+                const [field, text] = arguments;
+                const normalize = value => value.replace(/\r\n?/g, '\n').replaceAll('\u00a0', ' ');
+                return normalize(field.innerText) === normalize(text);
+            ",
+                json!([field, text]),
+            )? == true)
+        })
+        .context("Не удалось подтвердить введённый текст")
+    }
+
+    fn contact_field_matches(&self, action: &str, labels: &[&str], text: &str) -> Result<bool> {
+        let Some(field) = self.control(action, labels)? else {
+            return Ok(false);
+        };
+        Ok(self.eval(
+            r"
+            const [field, expected] = arguments;
+            const normalize = value => value.normalize('NFC').replace(/\s+/g, ' ').trim();
+            return normalize(field.value ?? field.innerText ?? '') === normalize(expected);
+        ",
+            json!([field, text]),
+        )? == true)
+    }
+
+    fn write_contact_field(
+        &self,
+        action: &str,
+        labels: &[&str],
+        text: &str,
+        stop: &AtomicBool,
+    ) -> Result<()> {
+        if self.contact_field_matches(action, labels, text)? {
+            return Ok(());
         }
-        Ok(())
+        self.guard(stop, true)?;
+        let field = self.wait_control(action, labels, stop)?;
+        self.eval(r"
+            const field = arguments[0];
+            field.focus();
+            if (field.matches('input,textarea')) {
+                field.select();
+            } else {
+                const range = document.createRange();
+                range.selectNodeContents(field);
+                const selection = getSelection();
+                selection.removeAllRanges();
+                selection.addRange(range);
+            }
+            if (document.activeElement !== field) throw new Error('Contact field did not receive focus');
+        ", json!([field]))?;
+        if text.is_empty() {
+            self.eval("document.execCommand('delete', false, null)", json!([]))?;
+        } else {
+            self.command(
+                "POST",
+                "/goog/cdp/execute",
+                Some(json!({
+                    "cmd": "Input.insertText", "params": { "text": text }
+                })),
+            )?;
+        }
+        self.wait(Duration::from_secs(4), stop, || {
+            self.contact_field_matches(action, labels, text)
+        })
+        .context("WhatsApp не сохранил введённое значение в поле")
     }
 
     fn control(&self, action: &str, names: &[&str]) -> Result<Option<Value>> {
@@ -435,33 +502,53 @@ impl Browser {
             .context("Открытие формы контакта")?;
 
         let first_names = ["First name", "Given name", "Имя", "Имя контакта"];
-        let first = self
-            .wait_control("first", &first_names, stop)
+        let last_names = ["Last name", "Family name", "Фамилия"];
+        self.wait_control("first", &first_names, stop)
             .context("Поле имени контакта")?;
-        self.type_text(&first, name)
-            .context("Ввод имени контакта")?;
-        if let Some(last) = self.control("last", &["Last name", "Family name", "Фамилия"])? {
-            self.type_text(&last, "").context("Очистка поля фамилии")?;
+        let has_last = self.control("last", &last_names)?.is_some();
+        let unchanged = self.contact_field_matches("first", &first_names, name)?
+            && (!has_last || self.contact_field_matches("last", &last_names, "")?);
+        let back = if unchanged {
+            self.control("editor-back", &[])?
+        } else {
+            None
+        };
+        if let Some(back) = back {
+            self.guard(stop, true)?;
+            self.click(&back)
+                .context("Возврат из формы с уже сохранённым именем")?;
+        } else {
+            self.write_contact_field("first", &first_names, name, stop)
+                .context("Ввод имени контакта")?;
+            if has_last {
+                self.write_contact_field("last", &last_names, "", stop)
+                    .context("Очистка поля фамилии")?;
+            }
+            let save = self
+                .wait_control(
+                    "save",
+                    &[
+                        "Save",
+                        "Save contact",
+                        "Save changes",
+                        "Done",
+                        "Сохранить",
+                        "Сохранить контакт",
+                        "Сохранить изменения",
+                        "Готово",
+                    ],
+                    stop,
+                )
+                .context("Кнопка сохранения контакта")?;
+            self.guard(stop, true)?;
+            if !self.contact_field_matches("first", &first_names, name)?
+                || (has_last && !self.contact_field_matches("last", &last_names, "")?)
+            {
+                bail!("Имя в форме изменилось перед сохранением");
+            }
+            self.click(&save)
+                .context("Нажатие кнопки сохранения контакта")?;
         }
-        let save = self
-            .wait_control(
-                "save",
-                &[
-                    "Save",
-                    "Save contact",
-                    "Save changes",
-                    "Done",
-                    "Сохранить",
-                    "Сохранить контакт",
-                    "Сохранить изменения",
-                    "Готово",
-                ],
-                stop,
-            )
-            .context("Кнопка сохранения контакта")?;
-        self.guard(stop, true)?;
-        self.click(&save)
-            .context("Нажатие кнопки сохранения контакта")?;
         self.wait(Duration::from_secs(15), stop, || {
             self.guard(stop, true)?;
             Ok(self.control("first", &first_names)?.is_none())
@@ -561,7 +648,7 @@ impl Browser {
                 let editor = self
                     .find(EDITOR, &[], stop)
                     .context("Поиск поля сообщения")?;
-                self.type_text(&editor, &job.message.text)
+                self.type_text(&editor, &job.message.text, stop)
                     .context("Ввод сообщения")?;
                 let button = self
                     .wait_control("send", &send, stop)

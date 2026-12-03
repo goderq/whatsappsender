@@ -23,15 +23,47 @@
 </div>
 <div id="card-menu" tabindex="0" onclick="menu.hidden=false"><span data-icon="more">⋮</span></div>
 <div id="menu" hidden><button role="menuitem" onclick="openEditor()">Изменить контакт</button></div>
-<section id="editor" hidden>
-<input id="first" name="given-name" value="Старое имя"><input id="last" name="family-name" value="Фамилия">
-<button aria-label="Готово" onclick="saveName()"><span data-icon="checkmark">✓</span></button>
-</section>
 </div>
+<section id="editor" hidden style="width:280px">
+<div style="display:flex;align-items:center;gap:8px">
+<button onclick="leaveEditor()"><svg width="14" height="14"><path d="m12 7H2l4-4m-4 4l4 4"/></svg></button>
+<span>Изменить контакт</span>
+</div>
+<div><input id="first" name="given-name" value="Старое имя"></div>
+<div><input id="last" name="family-name" value="Фамилия"></div>
+<div><input aria-label="Телефон" type="tel" value="7000000000"><button><span data-icon="checkmark">✓</span></button></div>
+<div role="switch" aria-checked="true" tabindex="0" style="margin-top:12px">
+<svg width="28" height="12"><rect width="28" height="12" rx="6"/></svg>
+</div>
+<button id="confirm-save" style="margin-top:24px" onclick="saveName()">
+<svg width="18" height="18"><path d="m2 9 5 5 9-10"/></svg>
+</button>
+</section>
 <input type="file" id="upload" hidden onchange="preview.hidden=false">
 <div id="preview" hidden><button aria-label="Send" onclick="sendFile()">Send</button></div>
 <script>
-if (location.search) document.getElementById('pane-side').hidden = true;
+const caseNumber = location.search.slice(-1);
+if (location.search && caseNumber !== '5') document.getElementById('pane-side').hidden = true;
+// The DOM command's Boolean is not a reliable indication of the visible value.
+const exec = document.execCommand.bind(document);
+document.execCommand = (...args) => { exec(...args); return false; };
+if (caseNumber === '5') {
+    first.value = 'Клиент из Excel';
+    last.value = '';
+    document.getElementById('name').textContent = first.value;
+    document.getElementById('confirm-save').disabled = true;
+}
+first.addEventListener('input', event => {
+    const field = event.target;
+    if (caseNumber === '6') {
+        field.value = 'Отклонённый ввод';
+        return;
+    }
+    // A controlled form can replace the original input node on change.
+    const updated = field.cloneNode();
+    updated.value = field.value.replaceAll(' ', '\u00a0');
+    field.replaceWith(updated);
+});
 if (!location.search.endsWith('4')) document.getElementById('card-pencil').remove();
 if (location.search.endsWith('3') || location.search.endsWith('4')) document.getElementById('card-menu').remove();
 function openChatMenu() {
@@ -41,15 +73,24 @@ function openChatMenu() {
 function openEditor() {
     menu.hidden = true;
     document.getElementById('chat-menu').hidden = true;
-    document.getElementById('contact').hidden = false;
+    document.getElementById('contact').hidden = true;
+    if (caseNumber === '4' || caseNumber === '5') {
+        document.querySelector('#main header').hidden = true;
+        document.querySelector('#main footer').hidden = true;
+    }
     editor.hidden = false;
     if (location.search.endsWith('2')) first.remove();
 }
-function saveName() {
-    if (last.value !== '') return;
-    document.getElementById('name').textContent = first.value;
+function leaveEditor() {
     editor.hidden = true;
-    document.getElementById('contact').hidden = true;
+    document.querySelector('#main header').hidden = false;
+    document.querySelector('#main footer').hidden = false;
+    document.getElementById('contact').hidden = false;
+}
+function saveName() {
+    if (last.value !== '' || caseNumber === '8') return;
+    document.getElementById('name').textContent = first.value.replaceAll('\u00a0', ' ');
+    leaveEditor();
 }
 function add(text) {
     const bubble = document.createElement('div');

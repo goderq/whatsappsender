@@ -19,14 +19,20 @@ const one = nodes => {
 const query = (selector, root = document) => [...root.querySelectorAll(selector)];
 const named = nodes => nodes.filter(node => labels(node).some(label => exact.includes(clean(label))));
 const cardTitle = /^(contact info|информация о контакте|сведения о контакте|данные контакта|контактные данные)$/i;
-const cardLabel = node => cardTitle.test(clean(node.textContent || node.getAttribute('title')));
+const editTitle = /^(edit contact|edit contact info|изменить контакт|редактировать контакт)$/i;
+const formTitle = /^(edit contact|edit contact info|new contact|add contact|изменить контакт|редактировать контакт|новый контакт|добавить контакт|добавить новый контакт)$/i;
+const titleText = node => clean(node.textContent || node.getAttribute('title'));
+const cardLabel = node => cardTitle.test(titleText(node));
+const formLabel = node => formTitle.test(titleText(node));
+const isFormAction = ['save','editor-back'].includes(action);
+const activeLabel = isFormAction ? formLabel : cardLabel;
 const drawer = '[data-testid="contact-info-drawer"],[data-testid="contact-info"]';
 const identifiable = query(panel).filter(node => visible(node) && node.id !== 'pane-side' &&
-    (node.matches(drawer) || query('h1,h2,h3,[role=heading],[data-testid=drawer-title]', node).some(cardLabel)));
+    ((!isFormAction && node.matches(drawer)) || query('h1,h2,h3,[role=heading],[data-testid=drawer-title]', node).some(activeLabel)));
 const inferred = [];
-if (['edit','menu','close','save','diagnostics'].includes(action) && !identifiable.length) {
+if (['edit','menu','close','save','editor-back','diagnostics'].includes(action) && !identifiable.length) {
     for (const heading of query('h1,h2,h3,[role=heading],span,div,[title]')) {
-        if (!outsideChat(heading) || !cardLabel(heading) || !visible(heading) || [...heading.children].some(cardLabel)) continue;
+        if (!outsideChat(heading) || !activeLabel(heading) || !visible(heading) || [...heading.children].some(activeLabel)) continue;
         const dedicated = heading.closest(`${drawer},[data-animate-drawer]`);
         if (dedicated && visible(dedicated)) { inferred.push(dedicated); continue; }
         let region = heading.parentElement;
@@ -47,10 +53,11 @@ const menuLabel = /^(menu|more|more options|more actions|меню|ещё|еще|
 const menuIcons = '[data-icon=menu],[data-icon=more],[data-icon=more-refreshed],[data-icon=overflow],[data-icon="wds-ic-more-vertical-filled"],[data-icon="wds-ic-more-vertical-outline"]';
 const header = document.querySelector('#main header');
 // The compact Contact info header may expose only a close icon and an unlabelled pencil.
-const toolbarEdit = () => {
+const toolbar = (isLeft = false) => {
     for (const card of cards) {
         const titles = query('h1,h2,h3,[role=heading],span,div', card)
-            .filter(node => outsideChat(node) && cardLabel(node) && visible(node) && ![...node.children].some(cardLabel));
+            .filter(node => outsideChat(node) && activeLabel(node) && visible(node) && ![...node.children].some(activeLabel)
+                && (!isLeft || editTitle.test(titleText(node))));
         for (const title of titles) {
             const bounds = title.getBoundingClientRect();
             const center = bounds.top + bounds.height / 2;
@@ -65,7 +72,8 @@ const toolbarEdit = () => {
                     });
                 const left = one(controls.filter(node => node.getBoundingClientRect().right <= bounds.left + 2));
                 const right = one(controls.filter(node => node.getBoundingClientRect().left >= bounds.right - 2));
-                if (left && right && !labelsMatch(right, menuLabel) && !right.querySelector(menuIcons)) return right;
+                if (isLeft && left) return left;
+                if (!isLeft && left && right && !labelsMatch(right, menuLabel) && !right.querySelector(menuIcons)) return right;
             }
         }
     }
@@ -95,7 +103,7 @@ if (action === 'edit') return one(named(query(buttons).filter(outsideChat)))
     || one(named(query('[role=menu] span,[role=menu] li,[role=listbox] [role=option]').filter(outsideChat)).map(control))
     || one(scoped(buttons, node => labelsMatch(node, /^(edit|изменить|редактировать)$/i)))
     || one(scoped('[data-icon="pencil"],[data-icon="pencil-refreshed"],[data-icon="edit"],[data-icon="contact-add"],[data-icon="add-contact"],[data-icon^="wds-ic-edit"],[data-icon^="wds-ic-pencil"]', visible).map(node => node.closest(buttons)).filter(Boolean))
-    || toolbarEdit();
+    || toolbar();
 if (action === 'menu') return one(scoped(buttons, node => labelsMatch(node, menuLabel)
     || node.matches('[data-testid="contact-info-menu"]')))
     || one(cards.flatMap(card => iconButtons(card, menuIcons)));
@@ -105,12 +113,33 @@ if (action === 'chat-menu') return header && (
 );
 if (action === 'close') return one(scoped(buttons, node => labelsMatch(node, /^(close|close contact info|закрыть|закрыть сведения о контакте)$/i)))
     || one(cards.flatMap(card => iconButtons(card, '[data-icon=x],[data-icon=x-alt],[data-icon=close],[data-icon="wds-ic-cross-filled"]')));
+const editable = 'input:not([type=hidden]):not([type=file]),textarea,[contenteditable=true][role=textbox]';
+if (action === 'editor-back') return toolbar(true);
 if (action === 'first' || action === 'last') {
-    const fields = query('input:not([type=hidden]),[contenteditable=true][role=textbox]').filter(node => !node.closest('#main footer,#side'));
+    const fields = query(editable).filter(node => outsideChat(node) && !node.closest('#side'));
     const identifier = action === 'first' ? /first[-_ ]?name|given[-_ ]?name/i : /last[-_ ]?name|family[-_ ]?name/i;
     return one(named(fields)) || one(fields.filter(node => ['id', 'name', 'data-testid', 'autocomplete'].some(key => identifier.test(node.getAttribute(key) || ''))));
 }
-if (action === 'save') return one(named(query(buttons).filter(outsideChat))) || one(scoped('[data-icon="checkmark"],[data-icon="check"]', visible).map(node => node.closest(buttons)).filter(Boolean));
+if (action === 'save') {
+    const enabled = node => !node.matches(':disabled,[aria-disabled=true]') && !node.closest('[aria-disabled=true]');
+    const glyph = '[data-icon=check],[data-icon=checkmark],[data-icon^=checkmark-],[data-icon^="wds-ic-check"]';
+    const explicit = one(named(scoped(buttons, enabled)))
+        || one(named(query(buttons).filter(node => outsideChat(node) && enabled(node))));
+    if (explicit) return explicit;
+    return one(cards.flatMap(card => {
+        const fields = query(editable, card).filter(visible);
+        if (!fields.length) return [];
+        const bottom = Math.max(...fields.map(field => field.getBoundingClientRect().bottom));
+        const afterFields = node => enabled(node) && outsideChat(node)
+            && !node.closest('[role=switch],[role=checkbox],[aria-checked]')
+            && node.getBoundingClientRect().top >= bottom - 2;
+        const known = iconButtons(card, glyph).filter(afterFields);
+        if (known.length) return known;
+        return query('button,[role=button],[tabindex="0"]', card).filter(node => afterFields(node)
+            && (node.querySelector('svg') || node.querySelector('[data-icon]'))
+            && !labels(node).some(label => clean(label)));
+    }));
+}
 if (action === 'send') {
     const footer = document.querySelector('#main footer');
     if (!footer) return null;

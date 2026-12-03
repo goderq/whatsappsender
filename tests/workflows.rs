@@ -221,6 +221,38 @@ fn webdriver_checks_rename_attachments_and_platform_warning() -> Result<()> {
         &stop,
     );
     assert_eq!(through_pencil.status, Status::Sent, "{through_pencil:?}");
+    let already_saved = browser.send(
+        &Job {
+            phone: "+77011234565".into(),
+            ..job.clone()
+        },
+        &stop,
+    );
+    assert_eq!(already_saved.status, Status::Sent, "{already_saved:?}");
+    let rejected_input = browser.send(
+        &Job {
+            phone: "+77011234566".into(),
+            ..job.clone()
+        },
+        &stop,
+    );
+    assert_eq!(rejected_input.status, Status::Failed);
+    assert!(
+        rejected_input.halt && rejected_input.reason.contains("Ввод имени контакта"),
+        "{rejected_input:?}"
+    );
+    let rejected_save = browser.send(
+        &Job {
+            phone: "+77011234568".into(),
+            ..job.clone()
+        },
+        &stop,
+    );
+    assert_eq!(rejected_save.status, Status::Failed);
+    assert!(
+        rejected_save.halt && rejected_save.reason.contains("Форма контакта не закрылась"),
+        "{rejected_save:?}"
+    );
     let failure = browser.send(
         &Job {
             phone: "+77011234562".into(),
