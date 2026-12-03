@@ -30,7 +30,7 @@ const drawer = '[data-testid="contact-info-drawer"],[data-testid="contact-info"]
 const identifiable = query(panel).filter(node => visible(node) && node.id !== 'pane-side' &&
     ((!isFormAction && node.matches(drawer)) || query('h1,h2,h3,[role=heading],[data-testid=drawer-title]', node).some(activeLabel)));
 const inferred = [];
-if (['edit','menu','close','save','editor-back','diagnostics'].includes(action) && !identifiable.length) {
+if (['edit','menu','close','save','editor-back','diagnostics','phone'].includes(action) && !identifiable.length) {
     for (const heading of query('h1,h2,h3,[role=heading],span,div,[title]')) {
         if (!outsideChat(heading) || !activeLabel(heading) || !visible(heading) || [...heading.children].some(activeLabel)) continue;
         const dedicated = heading.closest(`${drawer},[data-animate-drawer]`);
@@ -84,6 +84,18 @@ if (action === 'diagnostics') {
         .filter(node => visible(node) && outsideChat(node))
         .map(node => node.dataset.icon).filter(name => /^[a-z][a-z_-]{0,60}$/i.test(name)))].slice(0, 16);
     return { card: cards.length > 0, chatHeader: !!header, cardIcons: icons(cards), chatIcons: icons(header ? [header] : []) };
+}
+if (action === 'phone') {
+    const number = value => {
+        const text = (value || '').replace(/[\u200e\u200f]/g, '').trim();
+        return /^\+(?:[\s().-]*[0-9]){7,15}$/.test(text) ? text.replace(/\D/g, '') : null;
+    };
+    const scopes = names[1] === 'header' ? [header].filter(Boolean) : cards;
+    const found = new Set(scopes.flatMap(root => query('a[href^="tel:"],span,div,p,[title]', root)
+        .filter(node => visible(node) && outsideChat(node))
+        .flatMap(node => [number(node.getAttribute('href')?.replace(/^tel:/i, '')),
+            number(node.getAttribute('title')), number(node.textContent)]).filter(Boolean)));
+    return found.size === 1 ? [...found][0] === names[0] ? 'match' : 'different' : null;
 }
 if (action === 'open') {
     if (!header) return null;
@@ -140,9 +152,28 @@ if (action === 'save') {
             && !labels(node).some(label => clean(label)));
     }));
 }
-if (action === 'send') {
+const sendIcon = '[data-icon="send"],[data-icon="wds-ic-send-filled"]';
+const actionable = node => !node.matches(':disabled,[aria-disabled=true]') && !node.closest('[aria-disabled=true]');
+if (action === 'send' || action === 'attach') {
     const footer = document.querySelector('#main footer');
     if (!footer) return null;
-    return one(named(query(buttons, footer))) || one(query('[data-icon="send"],[data-icon="wds-ic-send-filled"]', footer).map(node => node.closest(buttons)).filter(Boolean));
+    const glyph = action === 'send' ? sendIcon : '[data-icon="plus"],[data-icon="clip"],[data-icon="attach-menu-plus"],[data-icon^="wds-ic-plus"]';
+    return one(named(query(buttons, footer)).filter(actionable))
+        || one(iconButtons(footer, glyph).filter(actionable));
+}
+if (action === 'file') {
+    // File inputs are hidden by WhatsApp. Do not choose arbitrarily between inputs.
+    const files = query('input[type=file]').filter(node => !node.disabled && !node.closest('#side,[data-id]') && !node.hasAttribute('capture'));
+    const media = accept => /image\/|video\//i.test(accept);
+    if (names[0] === 'media') {
+        const gallery = files.filter(node => /image\//i.test(node.accept) && /video\//i.test(node.accept));
+        if (gallery.length === 1) return gallery[0];
+    }
+    const wanted = files.filter(node => names[0] === 'media' ? media(node.accept) : !media(node.accept));
+    return wanted.length === 1 ? wanted[0] : null;
+}
+if (action === 'preview-send') {
+    const outside = node => !node.closest('footer,[data-id],.message-out,.message-in,#side,#pane-side') && actionable(node);
+    return one([...named(query(buttons)), ...iconButtons(document, sendIcon)].filter(outside));
 }
 return null;

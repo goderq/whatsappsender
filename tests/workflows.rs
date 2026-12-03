@@ -53,6 +53,18 @@ fn import_and_report_round_trip() -> Result<()> {
 }
 
 #[test]
+fn import_preserves_initial_quoted_and_invalid_rows() -> Result<()> {
+    let sheets = table::from_text("\n\"Coffee Phone, чай, десерт\";77011234567\nКафе;77011234568")?;
+    let (contacts, duplicates, invalid) = sheets[0].contacts(1, Some(0), "KZ", "");
+    assert_eq!((contacts.len(), duplicates, invalid), (2, 0, 0));
+    assert_eq!(contacts[0].name, "Coffee Phone, чай, десерт");
+    let sheets = table::from_text("12A45\n+77011234567")?;
+    let (contacts, _, invalid) = sheets[0].contacts(0, None, "KZ", "");
+    assert_eq!((contacts.len(), invalid), (1, 1));
+    Ok(())
+}
+
+#[test]
 fn legacy_records_optout_and_recovery() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("sender.sqlite");
@@ -265,6 +277,71 @@ fn webdriver_checks_rename_attachments_and_platform_warning() -> Result<()> {
         failure.halt && failure.reason.contains("Поле имени контакта"),
         "{failure:?}"
     );
+    let media = path.path().join("picture.png");
+    std::fs::write(&media, b"PNG")?;
+    let media_and_text = browser.send(
+        &Job {
+            phone: "+77011234565".into(),
+            message: Message {
+                files: vec![media.display().to_string()],
+                rename_contact: false,
+                ..job.message.clone()
+            },
+            ..job.clone()
+        },
+        &stop,
+    );
+    assert_eq!(media_and_text.status, Status::Sent, "{media_and_text:?}");
+    let empty = path.path().join("empty.pdf");
+    std::fs::write(&empty, [])?;
+    let missing_attachment = browser.send(
+        &Job {
+            message: Message {
+                files: vec![empty.display().to_string()],
+                ..job.message.clone()
+            },
+            ..job.clone()
+        },
+        &stop,
+    );
+    assert_eq!(missing_attachment.status, Status::Failed);
+    assert!(
+        missing_attachment.reason.contains("Вложение пустое"),
+        "{missing_attachment:?}"
+    );
+    let wrong_number = browser.send(
+        &Job {
+            phone: "+77011234557".into(),
+            ..job.clone()
+        },
+        &stop,
+    );
+    assert_eq!(wrong_number.status, Status::Failed);
+    assert!(
+        wrong_number.halt && wrong_number.reason.contains("Номер в карточке отличается"),
+        "{wrong_number:?}"
+    );
+    let changed_chat = browser.send(
+        &Job {
+            phone: "+77011234561".into(),
+            ..job.clone()
+        },
+        &stop,
+    );
+    assert_eq!(changed_chat.status, Status::Unknown);
+    assert!(
+        changed_chat.halt && changed_chat.reason.contains("Открытый чат изменился"),
+        "{changed_chat:?}"
+    );
+    let unrelated_message = browser.send(
+        &Job {
+            phone: "+77011234560".into(),
+            ..job.clone()
+        },
+        &stop,
+    );
+    assert_eq!(unrelated_message.status, Status::Unknown);
+    assert!(unrelated_message.halt, "{unrelated_message:?}");
     let warning = browser.send(
         &Job {
             phone: "+77011234569".into(),

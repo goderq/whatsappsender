@@ -2,6 +2,7 @@ use crate::data::{Job, Status};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::{
+    collections::HashSet,
     net::{Ipv4Addr, TcpListener},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -440,11 +441,40 @@ impl Browser {
             .unwrap_or_else(|_| "Элементы окна WhatsApp недоступны".into())
     }
 
-    fn rename(&self, name: &str, stop: &AtomicBool) -> Result<()> {
+    fn verify_contact(&self, number: &str, keep_open: bool, stop: &AtomicBool) -> Result<()> {
+        let inspect = |area| {
+            self.eval(
+                include_str!("dom-contact.js"),
+                json!(["phone", [number, area]]),
+            )
+        };
+        if !keep_open && inspect("header")? == "match" {
+            return Ok(());
+        }
         let contact = self
             .wait_control("open", &[], stop)
             .context("Открытие карточки контакта")?;
+        self.guard(stop, false)?;
         self.click(&contact).context("Открытие карточки контакта")?;
+        self.wait(Duration::from_secs(8), stop, || {
+            self.guard(stop, true)?;
+            let result = inspect("card")?;
+            if result == "different" {
+                bail!("Номер в карточке отличается от получателя в очереди");
+            }
+            Ok(result == "match")
+        })
+        .context("Не удалось подтвердить номер получателя в карточке контакта")?;
+        if !keep_open {
+            let close = self
+                .wait_control("close", &[], stop)
+                .context("Кнопка закрытия карточки контакта")?;
+            self.click(&close).context("Закрытие карточки контакта")?;
+        }
+        Ok(())
+    }
+
+    fn rename(&self, name: &str, stop: &AtomicBool) -> Result<()> {
         let edit = [
             "Edit contact",
             "Edit name",
@@ -564,40 +594,71 @@ impl Browser {
         .context("Новое имя не подтверждено в шапке чата")
     }
 
-    fn bubbles(&self, confirmed: bool) -> Result<Vec<String>> {
-        let value = self.eval(r"
-            const candidates = [...document.querySelectorAll('#main [data-id^=true_], #main .message-out')]
-              .filter(n => n.getClientRects().length);
-            return candidates.filter(n => !candidates.some(p => p !== n && p.contains(n)))
-              .filter(n => !arguments[0] || [...n.querySelectorAll('[data-icon=msg-check],[data-icon=msg-dblcheck],[data-icon=msg-dblcheck-ack]')]
-                .some(x => x.getClientRects().length));
-        ", json!([confirmed]))?;
-        Ok(value
-            .as_array()
-            .ok_or_else(|| anyhow!("Не удалось прочитать исходящие сообщения"))?
-            .iter()
-            .map(Self::id)
-            .map(str::to_owned)
-            .collect())
+    fn send_snapshot(&self, expected: &str, kind: &str) -> Result<Value> {
+        self.eval(include_str!("dom-send.js"), json!([expected, kind]))
     }
 
     fn send_part(
         &self,
         button: &Value,
         stop: &AtomicBool,
-        preview: bool,
+        chat: &Value,
+        expected: (&str, &str),
         clicked: &mut bool,
     ) -> Result<()> {
-        let previous = self.bubbles(false)?;
-        self.guard(stop, preview)?;
+        let (expected, kind) = expected;
+        self.guard(stop, kind != "text")?;
+        let before = self.send_snapshot(expected, kind)?;
+        if before["chat"] != *chat {
+            bail!("Открытый чат изменился до отправки");
+        }
+        let previous = before["bubbles"]
+            .as_array()
+            .ok_or_else(|| anyhow!("Не удалось прочитать исходящие сообщения"))?;
+        let previous_matches = previous
+            .iter()
+            .filter(|bubble| bubble["matches"] == true)
+            .count();
+        let previous_keys: HashSet<_> = previous
+            .iter()
+            .filter_map(|bubble| bubble["key"].as_str())
+            .collect();
+        let previous_elements: HashSet<_> = previous
+            .iter()
+            .map(|bubble| Self::id(&bubble["element"]))
+            .collect();
+        if stop.load(Ordering::Acquire) {
+            bail!("Операция остановлена");
+        }
         *clicked = true;
         self.click(button)?;
         self.wait(Duration::from_secs(20), stop, || {
-            self.guard(stop, preview)?;
-            Ok(self
-                .bubbles(true)?
-                .into_iter()
-                .any(|id| !previous.contains(&id)))
+            self.guard(stop, kind != "text")?;
+            let current = self.send_snapshot(expected, kind)?;
+            if current["chat"] != *chat {
+                bail!("Открытый чат изменился после нажатия кнопки отправки");
+            }
+            let bubbles = current["bubbles"]
+                .as_array()
+                .ok_or_else(|| anyhow!("Не удалось прочитать исходящие сообщения"))?;
+            let more_matches = bubbles
+                .iter()
+                .filter(|bubble| bubble["matches"] == true)
+                .count()
+                > previous_matches;
+            let mut new_matches = bubbles.iter().filter(|bubble| {
+                bubble["matches"] == true
+                    && !previous_elements.contains(Self::id(&bubble["element"]))
+                    && !bubble["key"]
+                        .as_str()
+                        .is_some_and(|key| previous_keys.contains(key))
+            });
+            let Some(candidate) = new_matches.next() else {
+                return Ok(false);
+            };
+            Ok(new_matches.next().is_none()
+                && candidate["confirmed"] == true
+                && (!candidate["key"].is_null() || more_matches))
         })
     }
 
@@ -613,8 +674,18 @@ impl Browser {
             {
                 bail!("Неверный номер");
             }
-            if job.message.files.iter().any(|f| !Path::new(f).is_file()) {
-                bail!("Файл вложения недоступен");
+            for filename in &job.message.files {
+                let file = std::fs::metadata(filename)
+                    .with_context(|| format!("Файл вложения недоступен: {filename}"))?;
+                if !file.is_file() || file.len() == 0 {
+                    bail!("Вложение пустое или не является файлом: {filename}");
+                }
+                if file.len() > 2_000_000_000 {
+                    bail!("Размер вложения превышает 2 ГБ: {filename}");
+                }
+            }
+            if job.message.text.trim().is_empty() && job.message.files.is_empty() {
+                bail!("Сообщение и список вложений пусты");
             }
             let previous_document = self
                 .eval("return performance.timeOrigin", json!([]))
@@ -638,9 +709,15 @@ impl Browser {
             if invalid {
                 return Ok(Status::Skipped);
             }
+            self.verify_contact(number, job.message.rename_contact, stop)
+                .context("Сверка получателя перед изменением контакта или отправкой")?;
             if job.message.rename_contact {
                 self.rename(&job.name, stop)
                     .context("Переименование контакта")?;
+            }
+            let chat = self.send_snapshot("", "text")?["chat"].clone();
+            if chat.is_null() {
+                bail!("Не удалось определить заголовок открытого чата");
             }
             let send = ["Send", "Отправить"];
             if !job.message.text.trim().is_empty() {
@@ -653,12 +730,21 @@ impl Browser {
                 let button = self
                     .wait_control("send", &send, stop)
                     .context("Кнопка отправки сообщения")?;
-                self.send_part(&button, stop, false, &mut clicked)
-                    .context("Подтверждение отправки сообщения")?;
+                self.send_part(
+                    &button,
+                    stop,
+                    &chat,
+                    (&job.message.text, "text"),
+                    &mut clicked,
+                )
+                .context("Подтверждение отправки сообщения")?;
             }
             for path in &job.message.files {
                 self.guard(stop, false)?;
-                self.click(&self.names(&["Attach", "Прикрепить", "Вложить"], stop)?)?;
+                let attach = self
+                    .wait_control("attach", &["Attach", "Прикрепить", "Вложить"], stop)
+                    .context("Кнопка вложения в чате")?;
+                self.click(&attach)?;
                 let absolute = std::path::absolute(path)?;
                 let media = matches!(
                     absolute
@@ -669,28 +755,38 @@ impl Browser {
                         .as_str(),
                     "jpg" | "jpeg" | "png" | "gif" | "webp" | "mp4" | "mov" | "webm"
                 );
-                let input = self.eval(r"
-                    const files = [...document.querySelectorAll('input[type=file]')];
-                    const wanted = files.filter(e => arguments[0] ? /image\/|video\//.test(e.accept) : !/image\/|video\//.test(e.accept));
-                    return wanted.length === 1 ? wanted[0] : null;
-                ", json!([media]))?;
-                if input.get(ELEMENT).is_none() {
-                    bail!("Не удалось определить поле вложения");
-                }
-                let path = absolute
+                let filename = absolute
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .ok_or_else(|| anyhow!("Неподдерживаемое имя файла"))?;
+                let source = absolute
                     .to_str()
                     .ok_or_else(|| anyhow!("Неподдерживаемый путь вложения"))?;
+                let input = self
+                    .wait_control("file", &[if media { "media" } else { "document" }], stop)
+                    .context("Поле выбора вложения")?;
+                let preview_before = self.control("preview-send", &send)?;
+                if preview_before.is_some() {
+                    bail!("Откройте чат без активного предпросмотра вложения");
+                }
+                self.guard(stop, false)?;
                 self.command(
                     "POST",
                     &format!("/element/{}/value", Self::id(&input)),
-                    Some(json!({"text":path})),
-                )?;
-                let button = self.find(
-                    "button:not(footer *),[role=button]:not(footer *)",
-                    &send,
+                    Some(json!({"text":source})),
+                )
+                .context("Загрузка файла в WhatsApp")?;
+                let button = self
+                    .wait_control("preview-send", &send, stop)
+                    .context("Кнопка отправки в предпросмотре вложения")?;
+                self.send_part(
+                    &button,
                     stop,
-                )?;
-                self.send_part(&button, stop, true, &mut clicked)?;
+                    &chat,
+                    (filename, if media { "media" } else { "document" }),
+                    &mut clicked,
+                )
+                .with_context(|| format!("Подтверждение отправки вложения «{filename}»"))?;
             }
             Ok(Status::Sent)
         })();
@@ -708,7 +804,7 @@ impl Browser {
                 status: if clicked {
                     Status::Unknown
                 } else if stop.load(Ordering::Acquire) {
-                    Status::Skipped
+                    Status::Pending
                 } else {
                     Status::Failed
                 },

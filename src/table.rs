@@ -17,10 +17,14 @@ pub struct Sheet {
 fn sheet(title: String, mut rows: Vec<Vec<String>>) -> Sheet {
     rows.retain(|row| row.iter().any(|cell| !cell.trim().is_empty()));
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let mut headers = if rows
-        .first()
-        .is_some_and(|row| !row.iter().any(|s| phone(s, "KZ").is_some()))
-    {
+    let mut headers = if rows.first().is_some_and(|row| {
+        let has_phone_value = row.iter().any(|cell| {
+            looks_like_number(cell) && cell.bytes().filter(u8::is_ascii_digit).count() >= 7
+        });
+        !has_phone_value
+            && (row.iter().any(|cell| header_kind(cell).is_some())
+                || (columns > 1 && !row.iter().any(|cell| looks_like_number(cell))))
+    }) {
         rows.remove(0)
     } else {
         Vec::new()
@@ -47,13 +51,51 @@ fn sheet(title: String, mut rows: Vec<Vec<String>>) -> Sheet {
     }
 }
 
+fn header_kind(cell: &str) -> Option<&'static str> {
+    let cell = cell.trim().to_lowercase();
+    if cell.contains("телефон")
+        || cell.contains("phone")
+        || cell.contains("мобильн")
+        || matches!(cell.as_str(), "номер" | "номера")
+    {
+        Some("phone")
+    } else if matches!(
+        cell.as_str(),
+        "клиенты" | "клиент" | "имя" | "name" | "фио" | "ф.и.о."
+    ) {
+        Some("name")
+    } else {
+        None
+    }
+}
+
+fn looks_like_number(cell: &str) -> bool {
+    cell.chars().any(|ch| ch.is_ascii_digit())
+        && cell
+            .chars()
+            .all(|ch| ch.is_ascii_digit() || ch.is_whitespace() || "+().-".contains(ch))
+}
+
 pub fn from_text(text: &str) -> Result<Vec<Sheet>> {
     let text = text.trim_start_matches('\u{feff}');
-    let line = text.lines().next().unwrap_or("");
+    let mut quoted = false;
+    let mut counts = [0; 3];
+    for byte in text.bytes() {
+        match byte {
+            b'"' => quoted = !quoted,
+            b'\n' if !quoted && counts.iter().any(|&count| count != 0) => break,
+            b'\t' if !quoted => counts[0] += 1,
+            b';' if !quoted => counts[1] += 1,
+            b',' if !quoted => counts[2] += 1,
+            _ => (),
+        }
+    }
     let delimiter = [b'\t', b';', b',']
         .into_iter()
-        .max_by_key(|d| line.bytes().filter(|b| b == d).count())
-        .unwrap_or(b',');
+        .zip(counts)
+        .max_by_key(|(_, count)| *count)
+        .unwrap()
+        .0;
     let mut reader = csv::ReaderBuilder::new()
         .has_headers(false)
         .flexible(true)
@@ -108,13 +150,7 @@ impl Sheet {
         let telephone = self
             .headers
             .iter()
-            .position(|h| {
-                let h = h.to_lowercase();
-                h.contains("телефон")
-                    || h.contains("phone")
-                    || h.contains("мобильн")
-                    || matches!(h.as_str(), "номер" | "номера")
-            })
+            .position(|h| header_kind(h) == Some("phone"))
             .or_else(|| {
                 (0..self.headers.len()).max_by_key(|&i| {
                     self.rows
@@ -125,12 +161,10 @@ impl Sheet {
                 })
             })
             .unwrap_or(0);
-        let name = self.headers.iter().position(|h| {
-            matches!(
-                h.to_lowercase().as_str(),
-                "клиенты" | "клиент" | "имя" | "name" | "фио" | "ф.и.о."
-            )
-        });
+        let name = self
+            .headers
+            .iter()
+            .position(|h| header_kind(h) == Some("name"));
         (telephone, name)
     }
 

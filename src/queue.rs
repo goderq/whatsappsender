@@ -10,7 +10,7 @@ use std::{
     fs::{File, OpenOptions},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -55,10 +55,26 @@ pub enum Command {
     Exit,
 }
 
+#[derive(Default)]
+struct Interrupt {
+    pending: usize,
+    campaign: Option<i64>,
+}
+
+impl Command {
+    fn interrupts(&self) -> bool {
+        matches!(
+            self,
+            Self::Stop(_) | Self::Logout | Self::Forget | Self::Clear | Self::Exit
+        )
+    }
+}
+
 pub struct Worker {
-    pub commands: mpsc::Sender<Command>,
+    commands: mpsc::Sender<Command>,
     pub events: mpsc::Receiver<Event>,
-    pub stop: Arc<AtomicBool>,
+    interrupt: Arc<Mutex<Interrupt>>,
+    stop: Arc<AtomicBool>,
     handle: Option<thread::JoinHandle<()>>,
 }
 
@@ -67,32 +83,43 @@ impl Worker {
         let (commands, receive) = mpsc::channel();
         let (publish, events) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
+        let interrupt = Arc::new(Mutex::new(Interrupt::default()));
+        let control = interrupt.clone();
         let token = stop.clone();
         let handle = thread::spawn(move || {
             let emit = |event| {
                 let _ = publish.send(event);
                 wake();
             };
-            if let Err(error) = run(&root, &app, receive, &token, &emit) {
+            if let Err(error) = run(&root, &app, receive, &control, &token, &emit) {
                 emit(Event::Notice(error.to_string()));
             }
         });
         Self {
             commands,
             events,
+            interrupt,
             stop,
             handle: Some(handle),
         }
     }
 
     pub fn send(&self, command: Command) {
-        if matches!(
-            command,
-            Command::Stop(_) | Command::Logout | Command::Forget | Command::Clear | Command::Exit
-        ) {
-            self.stop.store(true, Ordering::Release);
+        if !command.interrupts() {
+            let _ = self.commands.send(command);
+            return;
         }
-        let _ = self.commands.send(command);
+        let mut interrupt = self.interrupt.lock().unwrap();
+        let affects_active = match &command {
+            Command::Stop(id) => interrupt.campaign == Some(*id),
+            _ => interrupt.campaign.is_some(),
+        };
+        if self.commands.send(command).is_ok() {
+            interrupt.pending += 1;
+            if affects_active {
+                self.stop.store(true, Ordering::Release);
+            }
+        }
     }
 }
 
@@ -150,6 +177,7 @@ fn run(
     root: &Path,
     app: &Path,
     commands: mpsc::Receiver<Command>,
+    interrupt: &Mutex<Interrupt>,
     stop: &AtomicBool,
     emit: &impl Fn(Event),
 ) -> Result<()> {
@@ -176,11 +204,15 @@ fn run(
     refresh(&store, emit)?;
     let mut earliest = Instant::now();
     let mut previous_state = State::Closed;
+    let mut was_connected = false;
     let mut duplicates = 0;
     loop {
         match commands.recv_timeout(Duration::from_millis(400)) {
             Ok(Command::Exit) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Ok(command) => {
+                if command.interrupts() {
+                    interrupt.lock().unwrap().pending -= 1;
+                }
                 let outcome = (|| -> Result<bool> {
                     match command {
                         Command::Load(path) => {
@@ -224,7 +256,9 @@ fn run(
                         Command::Stop(id) => store.stop(id)?,
                         Command::Open => {
                             emit(Event::State(State::Loading));
-                            browser.open()?;
+                            let result = browser.open();
+                            emit(Event::State(browser.state()));
+                            result?;
                         }
                         Command::Logout => {
                             store.pause_all()?;
@@ -272,7 +306,6 @@ fn run(
                     }
                     Ok(true)
                 })();
-                stop.store(false, Ordering::Release);
                 match outcome {
                     Ok(true) => refresh(&store, emit)?,
                     Ok(false) => (),
@@ -292,9 +325,9 @@ fn run(
             if matches!(
                 state,
                 State::Restricted | State::Offline | State::Unsupported
-            ) || (previous_state == State::Ready
-                && matches!(state, State::Closed | State::Login))
+            ) || (was_connected && matches!(state, State::Closed | State::Login))
             {
+                was_connected = false;
                 store.pause_all()?;
                 emit(Event::Notice(format!(
                     "Очередь приостановлена. {}",
@@ -304,12 +337,31 @@ fn run(
             }
             previous_state = state;
         }
-        if state != State::Ready || Instant::now() < earliest || stop.load(Ordering::Acquire) {
+        was_connected |= state == State::Ready;
+        if state != State::Ready || Instant::now() < earliest {
+            continue;
+        }
+        if interrupt.lock().unwrap().pending != 0 {
             continue;
         }
         if let Some(job) = store.claim()? {
+            let interrupted = {
+                let mut control = interrupt.lock().unwrap();
+                if control.pending != 0 {
+                    true
+                } else {
+                    control.campaign = Some(job.campaign);
+                    stop.store(false, Ordering::Release);
+                    false
+                }
+            };
+            if interrupted {
+                store.finish(job.id, crate::data::Status::Pending, "")?;
+                continue;
+            }
             refresh(&store, emit)?;
             let outcome = browser.send(&job, stop);
+            interrupt.lock().unwrap().campaign = None;
             store.finish(job.id, outcome.status, &outcome.reason)?;
             if outcome.halt {
                 store.pause_all()?;
@@ -349,5 +401,32 @@ fn record_error(root: &Path, message: &str) {
             chrono::Local::now().to_rfc3339(),
             message.replace(['\r', '\n'], " ")
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_only_interrupts_the_selected_campaign() {
+        let (commands, receive) = mpsc::channel();
+        let worker = Worker {
+            commands,
+            events: mpsc::channel().1,
+            interrupt: Arc::new(Mutex::new(Interrupt {
+                pending: 0,
+                campaign: Some(7),
+            })),
+            stop: Arc::new(AtomicBool::new(false)),
+            handle: None,
+        };
+        worker.send(Command::Stop(12));
+        assert!(matches!(receive.try_recv(), Ok(Command::Stop(12))));
+        assert!(!worker.stop.load(Ordering::Acquire));
+        worker.send(Command::Stop(7));
+        assert!(matches!(receive.try_recv(), Ok(Command::Stop(7))));
+        assert!(worker.stop.load(Ordering::Acquire));
+        assert_eq!(worker.interrupt.lock().unwrap().pending, 2);
     }
 }

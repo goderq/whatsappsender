@@ -21,6 +21,7 @@
 <div>Данные контакта</div>
 <button id="card-pencil" style="margin-left:auto" onclick="openEditor()"><svg width="14" height="14"><path d="m2 12 9-9 2 2-9 9z"/></svg></button>
 </div>
+<div><span id="contact-number"></span></div>
 <div id="card-menu" tabindex="0" onclick="menu.hidden=false"><span data-icon="more">⋮</span></div>
 <div id="menu" hidden><button role="menuitem" onclick="openEditor()">Изменить контакт</button></div>
 </div>
@@ -40,9 +41,15 @@
 </button>
 </section>
 <input type="file" id="upload" hidden onchange="preview.hidden=false">
+<input type="file" id="gallery" accept="image/*,video/*" hidden onchange="preview.hidden=false">
+<input type="file" id="sticker" accept="image/webp" hidden>
 <div id="preview" hidden><button aria-label="Send" onclick="sendFile()">Send</button></div>
 <script>
 const caseNumber = location.search.slice(-1);
+const number = new URLSearchParams(location.search).get('phone');
+document.getElementById('contact-number').textContent = '+' + (number === '77011234557'
+    ? '7 701 123 45 87'
+    : (number || '77011234567').replace(/^(\d)(\d{3})(\d{3})(\d{2})(\d{2})$/, '$1 $2 $3 $4 $5'));
 if (location.search && caseNumber !== '5') document.getElementById('pane-side').hidden = true;
 // The DOM command's Boolean is not a reliable indication of the visible value.
 const exec = document.execCommand.bind(document);
@@ -92,9 +99,10 @@ function saveName() {
     document.getElementById('name').textContent = first.value.replaceAll('\u00a0', ' ');
     leaveEditor();
 }
-function add(text) {
+function add(text, key) {
     const bubble = document.createElement('div');
     bubble.className = 'message-out';
+    if (key) bubble.dataset.id = key;
     bubble.textContent = text;
     const check = document.createElement('span');
     check.dataset.icon = 'msg-dblcheck-ack';
@@ -102,16 +110,30 @@ function add(text) {
     bubble.append(check);
     messages.append(bubble);
 }
+if (caseNumber === '0') add('Первая строка\nВторая строка', 'true_old');
 function sendText() {
     const text = document.querySelector('[contenteditable]');
     if (text.innerText === 'Первая строка\nВторая строка' && document.getElementById('name').textContent === 'Клиент из Excel') {
-        add(text.innerText);
+        if (caseNumber === '0') {
+            // The previous identical message was replaced by a new DOM node.
+            const old = messages.firstElementChild;
+            old.replaceWith(old.cloneNode(true));
+            add('Другое, вручную отправленное сообщение', 'true_unrelated');
+        } else {
+            if (caseNumber === '1') document.getElementById('name').textContent = 'Мой другой чат';
+            add(text.innerText, 'true_new');
+        }
         text.innerText = '';
     }
 }
 function sendFile() {
     if (upload.files[0]?.name === 'order.pdf') {
         add(upload.files[0].name);
+        upload.value = '';
+        preview.hidden = true;
+    } else if (gallery.files[0]?.name === 'picture.png') {
+        add(gallery.files[0].name, 'true_media');
+        gallery.value = '';
         preview.hidden = true;
     }
 }
