@@ -397,6 +397,25 @@ impl Store {
         Ok(())
     }
 
+    pub fn resume(&mut self, campaign: i64) -> Result<()> {
+        let tx = self.0.transaction()?;
+        // This legacy error was recorded before the contact card opened or Send was clicked.
+        tx.execute(
+            "UPDATE jobs AS old SET status=0,updated=NULL,reason='' WHERE old.campaign=?1 AND old.status=3
+             AND old.reason='Сверка получателя перед изменением контакта или отправкой: WhatsApp показал диалог. Проверьте браузер.'
+             AND NOT EXISTS(SELECT 1 FROM optouts WHERE phone=old.phone)
+             AND NOT EXISTS(SELECT 1 FROM contacts WHERE phone=old.phone AND json_extract(payload,'$.Excluded')=1)
+             AND NOT EXISTS(SELECT 1 FROM jobs AS other WHERE other.phone=old.phone AND other.id<>old.id
+                 AND (other.status IN (0,1,5) OR (other.status=2 AND other.id>old.id))
+                 AND json_extract(other.payload,'$.Text')=json_extract(old.payload,'$.Text')
+                 AND json_extract(other.payload,'$.Files')=json_extract(old.payload,'$.Files'))",
+            [campaign],
+        )?;
+        tx.execute("UPDATE campaigns SET enabled=1 WHERE id=?1", [campaign])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn pause_all(&self) -> Result<()> {
         self.0.execute("UPDATE campaigns SET enabled=0", [])?;
         Ok(())

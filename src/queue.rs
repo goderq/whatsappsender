@@ -251,7 +251,7 @@ fn run(
                             if browser.state() != State::Ready {
                                 return Err(anyhow!("Сначала откройте и проверьте WhatsApp Web"));
                             }
-                            store.enable(id, true)?;
+                            store.resume(id)?;
                         }
                         Command::Stop(id) => store.stop(id)?,
                         Command::Open => {

@@ -296,22 +296,26 @@ impl Browser {
         self.find("button,[role=button],[role=menuitem]", names, stop)
     }
 
-    fn guard(&self, stop: &AtomicBool, dialog: bool) -> Result<()> {
-        if stop.load(Ordering::Acquire) {
-            bail!("Операция остановлена");
-        }
-        let state = self.state();
-        if state != State::Ready {
-            bail!("Состояние WhatsApp: {}", state.label());
-        }
-        let selector = if dialog {
-            "[role=alertdialog]"
-        } else {
-            "[role=alertdialog],[role=dialog][aria-modal=true]"
+    fn guard(&self, stop: &AtomicBool, allow_dialog: bool) -> Result<()> {
+        let inspect = || {
+            if stop.load(Ordering::Acquire) {
+                bail!("Операция остановлена");
+            }
+            let state = self.state();
+            if state != State::Ready {
+                bail!("Состояние WhatsApp: {}", state.label());
+            }
+            let dialog = self.eval(include_str!("dom-dialog.js"), json!([allow_dialog]))?;
+            if dialog == "blocked" {
+                bail!("WhatsApp показал диалог. Проверьте браузер.");
+            }
+            Ok(dialog)
         };
-        let blocked = self.eval("return [...document.querySelectorAll(arguments[0])].some(node => node.getClientRects().length)", json!([selector]))?;
-        if blocked == true {
-            bail!("WhatsApp показал диалог. Проверьте браузер.");
+        let tip = inspect()?;
+        if tip.get(ELEMENT).is_some() {
+            self.click(&tip).context("Закрытие подсказки о звонках")?;
+            self.wait(Duration::from_secs(3), stop, || Ok(inspect()?.is_null()))
+                .context("Подсказка о звонках осталась открытой")?;
         }
         Ok(())
     }

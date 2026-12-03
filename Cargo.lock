@@ -3953,7 +3953,7 @@ dependencies = [
 
 [[package]]
 name = "whatsapp-sender-pro"
-version = "2.0.5"
+version = "2.0.6"
 dependencies = [
  "anyhow",
  "calamine",

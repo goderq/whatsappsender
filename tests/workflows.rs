@@ -118,6 +118,43 @@ fn legacy_records_optout_and_recovery() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn resuming_requeues_only_legacy_pre_send_dialog_failures() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let mut store = Store::open(&temp.path().join("resume.sqlite"))?;
+    let contacts: Vec<_> = ["+77011234561", "+77011234562", "+77011234563"]
+        .into_iter()
+        .map(|phone| Contact {
+            phone: phone.into(),
+            ..Default::default()
+        })
+        .collect();
+    let campaign = store.create_campaign(
+        "Тест",
+        now(),
+        0,
+        &contacts,
+        &Message {
+            text: "Тест".into(),
+            ..Default::default()
+        },
+    )?;
+    let legacy = "Сверка получателя перед изменением контакта или отправкой: WhatsApp показал диалог. Проверьте браузер.";
+    let first = store.claim()?.unwrap();
+    store.finish(first.id, Status::Failed, legacy)?;
+    let second = store.claim()?.unwrap();
+    store.finish(second.id, Status::Unknown, legacy)?;
+    let third = store.claim()?.unwrap();
+    store.finish(third.id, Status::Failed, legacy)?;
+    store.optout(&third.phone, true)?;
+    store.enable(campaign, false)?;
+    assert!(store.claim()?.is_none());
+    store.resume(campaign)?;
+    assert_eq!(store.claim()?.unwrap().id, first.id);
+    assert!(store.claim()?.is_none());
+    Ok(())
+}
+
 struct Fixture {
     url: String,
     stop: Arc<AtomicBool>,
@@ -342,6 +379,25 @@ fn webdriver_checks_rename_attachments_and_platform_warning() -> Result<()> {
     );
     assert_eq!(unrelated_message.status, Status::Unknown);
     assert!(unrelated_message.halt, "{unrelated_message:?}");
+    for number in ["+77011234537", "+77011234547"] {
+        let after_tip = browser.send(
+            &Job {
+                phone: number.into(),
+                ..job.clone()
+            },
+            &stop,
+        );
+        assert_eq!(after_tip.status, Status::Sent, "{after_tip:?}");
+    }
+    let blocked_dialog = browser.send(
+        &Job {
+            phone: "+77011234597".into(),
+            ..job.clone()
+        },
+        &stop,
+    );
+    assert_eq!(blocked_dialog.status, Status::Failed);
+    assert!(blocked_dialog.halt && blocked_dialog.reason.contains("WhatsApp показал диалог"));
     let warning = browser.send(
         &Job {
             phone: "+77011234569".into(),

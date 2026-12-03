@@ -2,12 +2,16 @@
 <aside id="pane-side">Chats</aside>
 <main id="main">
 <header>
-<button onclick="document.getElementById('contact').hidden=false"><span data-testid="conversation-info-header-chat-title" id="name">Старое имя</span></button>
+<button onclick="if (callTip.hidden) document.getElementById('contact').hidden=false"><span data-testid="conversation-info-header-chat-title" id="name">Старое имя</span></button>
 <div tabindex="0" onclick="openChatMenu()"><span data-icon="more-refreshed">⋮</span></div>
 <div id="chat-menu" role="menu" hidden>
 <li tabindex="0" onclick="openEditor()"><span>Редактировать данные контакта</span></li>
 </div>
 </header>
+<div id="callTip" role="alertdialog" aria-modal="true" hidden>
+<span id="call-tip-text">Теперь вы можете совершать аудио- и видеозвонки в WhatsApp Web.</span>
+<button aria-label="Закрыть" onclick="callTip.hidden=true"><span data-icon="x">×</span></button>
+</div>
 <section id="messages"></section>
 <footer>
 <div contenteditable="true" aria-label="Введите сообщение"></div>
@@ -47,6 +51,17 @@
 <script>
 const caseNumber = location.search.slice(-1);
 const number = new URLSearchParams(location.search).get('phone');
+if (number === '77011234537') callTip.hidden = false;
+if (number === '77011234547') {
+    callTip.setAttribute('role', 'dialog');
+    document.getElementById('call-tip-text').textContent = 'You can now make voice and video calls on WhatsApp Web.';
+    callTip.querySelector('button').setAttribute('aria-label', 'Dismiss');
+    callTip.hidden = false;
+}
+if (number === '77011234597') {
+    document.getElementById('call-tip-text').textContent = 'Подтвердите действие';
+    callTip.hidden = false;
+}
 document.getElementById('contact-number').textContent = '+' + (number === '77011234557'
     ? '7 701 123 45 87'
     : (number || '77011234567').replace(/^(\d)(\d{3})(\d{3})(\d{2})(\d{2})$/, '$1 $2 $3 $4 $5'));
