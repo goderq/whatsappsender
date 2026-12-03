@@ -90,8 +90,9 @@ pub fn from_text(text: &str) -> Result<Vec<Sheet>> {
             _ => (),
         }
     }
-    let delimiter = [b'\t', b';', b',']
-        .into_iter()
+    let delimiter = b"\t;,"
+        .iter()
+        .copied()
         .zip(counts)
         .max_by_key(|(_, count)| *count)
         .unwrap()
